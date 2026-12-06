@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1280" viewBox="0 0 960 1280" role="img" aria-labelledby="title description">
+  <title id="title">Agent Island 值班队列界面</title>
+  <description id="description">深色窗口，三个需要处理事项、两个运行中 Agent 和一个最近结束会话。</description>
+  <defs>
+    <linearGradient id="bg" x1="480" y1="0" x2="480" y2="1280" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E7ECF1"/>
+      <stop offset="1" stop-color="#CDD6DF"/>
+    </linearGradient>
+    <linearGradient id="surface" x1="480" y1="0" x2="480" y2="1280" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#20252C"/>
+      <stop offset="1" stop-color="#14181D"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-15%" width="160%" height="140%"><feDropShadow dx="0" dy="32" stdDeviation="32" flood-color="#526170" flood-opacity=".28"/></filter>
+    <style>
+      text{font-family:Manrope,'Segoe UI','Microsoft YaHei',sans-serif}.mono{font-family:'IBM Plex Mono',Consolas,monospace}.muted{fill:#98A2AD}.paper{fill:#F2F5F7}.label{font-size:20px}.small{font-size:18px}.body{font-size:25px}.kicker{font-size:21px;font-weight:650}.thin-line{stroke:#FFFFFF;stroke-opacity:.07}.icon{fill:none;stroke:#98A2AD;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+  <rect width="960" height="1280" fill="url(#bg)"/>
+  <rect x="32" y="8" width="896" height="1264" rx="46" fill="url(#surface)" filter="url(#shadow)"/>
+  <rect x="33" y="9" width="894" height="1262" rx="45" fill="none" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="2"/>
+
+  <g transform="translate(66 28)" fill="#D6E0E8">
+    <rect y="0" width="52" height="9" rx="4.5" opacity=".4"/>
+    <rect y="23" width="66" height="9" rx="4.5" opacity=".72"/>
+    <rect y="46" width="42" height="9" rx="4.5"/>
+    <circle cx="68" cy="2" r="9" fill="#FF836E" stroke="#20252C" stroke-width="4"/>
+  </g>
+  <text x="150" y="48" class="paper" font-size="27" font-weight="650">3 个 Agent 需要你</text>
+  <text x="150" y="82" class="muted small">Claude Code · 等待命令审批</text>
+  <text x="766" y="62" class="muted" font-size="20"><tspan fill="#DCE4EA" class="mono" font-size="25">2</tspan> 运行</text>
+  <text x="876" y="62" text-anchor="end" fill="#F2BD5C" class="mono" font-size="22">07:32</text>
+  <path d="m911 61 9-9 9 9" class="icon" transform="rotate(180 920 56)"/>
+  <line x1="33" y1="120" x2="927" y2="120" class="thin-line"/>
+
+  <text x="70" y="158" fill="#CBD3DA" font-size="23" font-weight="600">值班队列</text>
+  <g transform="translate(830 146)" class="icon">
+    <path d="M0 11v11h8l11 8V3L8 11H0Zm23-3c5 5 5 12 0 17m6-23c8 8 8 20 0 28"/>
+    <path transform="translate(51 0)" d="M15 1v8m0 22v8M1 15h8m22 0h8M6 6l6 6m16 16 6 6m0-28-6 6M12 28l-6 6"/>
+    <path transform="translate(100 0)" d="M0 10h32v22H0zM8 3h16"/>
+  </g>
+  <text x="68" y="230" class="muted label">需要处理</text>
+  <text x="882" y="230" text-anchor="end" class="muted mono label">3</text>
+
+  <rect x="66" y="250" width="6" height="124" rx="3" fill="#FF836E"/>
+  <text x="92" y="272" fill="#FF836E" class="kicker">Claude Code</text>
+  <text x="226" y="272" class="muted small">等待审批</text>
+  <text x="92" y="311" class="paper body" font-weight="600">等待命令审批</text>
+  <text x="92" y="344" class="muted label">npm test</text>
+  <text x="92" y="375" fill="#78838E" class="small">agent-island</text>
+  <text x="680" y="272" fill="#FF836E" class="mono" font-size="22">07:32</text>
+  <rect x="680" y="334" width="142" height="50" rx="14" fill="#E5EBEF"/>
+  <text x="751" y="366" text-anchor="middle" fill="#172029" font-size="19" font-weight="650">回到现场</text>
+  <line x1="66" y1="395" x2="882" y2="395" class="thin-line"/>
+
+  <rect x="66" y="417" width="6" height="147" rx="3" fill="#F2BD5C"/>
+  <text x="92" y="439" fill="#F2BD5C" class="kicker">Codex</text>
+  <text x="171" y="439" class="muted small">等待回答</text>
+  <text x="92" y="478" class="paper body" font-weight="600">需要你选择兼容方案</text>
+  <text x="92" y="511" class="muted label">保留旧事件字段，还是直接升级到 v1？</text>
+  <text x="92" y="542" fill="#78838E" class="small">website-redesign</text>
+  <text x="680" y="439" fill="#F2BD5C" class="mono" font-size="22">02:08</text>
+  <rect x="680" y="501" width="142" height="50" rx="14" fill="#E5EBEF"/>
+  <text x="751" y="533" text-anchor="middle" fill="#172029" font-size="19" font-weight="650">回到现场</text>
+  <line x1="66" y1="562" x2="882" y2="562" class="thin-line"/>
+
+  <rect x="66" y="584" width="6" height="147" rx="3" fill="#EF6A78"/>
+  <text x="92" y="606" fill="#EF6A78" class="kicker">Gemini CLI</text>
+  <text x="208" y="606" class="muted small">需要检查</text>
+  <text x="92" y="645" class="paper body" font-weight="600">测试运行失败</text>
+  <text x="92" y="678" class="muted label">3 个状态迁移测试未通过，需要检查。</text>
+  <text x="92" y="709" fill="#78838E" class="small">event-protocol</text>
+  <text x="680" y="606" fill="#EF6A78" class="mono" font-size="22">00:48</text>
+  <rect x="680" y="668" width="142" height="50" rx="14" fill="#E5EBEF"/>
+  <text x="751" y="700" text-anchor="middle" fill="#172029" font-size="19" font-weight="650">回到现场</text>
+  <line x1="66" y1="729" x2="882" y2="729" class="thin-line"/>
+
+  <text x="68" y="790" class="muted label">正在运行</text>
+  <text x="882" y="790" text-anchor="end" class="muted mono label">2</text>
+  <circle cx="70" cy="831" r="5" fill="#8AA8FF"/>
+  <text x="90" y="838" fill="#B7C4D3" font-size="19" font-weight="650">OpenCode</text>
+  <text x="224" y="838" class="muted label">正在整理发布说明</text>
+  <text x="872" y="838" text-anchor="end" fill="#707B87" class="small">运行中</text>
+  <circle cx="70" cy="879" r="5" fill="#8AA8FF"/>
+  <text x="90" y="886" fill="#B7C4D3" font-size="19" font-weight="650">豆包工作</text>
+  <text x="190" y="886" class="muted label">正在汇总竞品信息</text>
+  <text x="872" y="886" text-anchor="end" fill="#707B87" class="small">运行中</text>
+  <line x1="66" y1="906" x2="882" y2="906" class="thin-line"/>
+
+  <text x="68" y="968" class="muted label">最近结束</text>
+  <text x="882" y="968" text-anchor="end" class="muted mono label">1</text>
+  <g opacity=".78">
+    <rect x="66" y="988" width="6" height="147" rx="3" fill="#78C7AD"/>
+    <text x="92" y="1010" fill="#78C7AD" class="kicker">WorkBuddy</text>
+    <text x="208" y="1010" class="muted small">已完成</text>
+    <text x="92" y="1049" class="paper body" font-weight="600">周报初稿已完成</text>
+    <text x="92" y="1082" class="muted label">已保存到项目目录。</text>
+    <text x="92" y="1113" fill="#78838E" class="small">AI 化商机周报</text>
+    <rect x="680" y="1072" width="142" height="50" rx="14" fill="#E5EBEF"/>
+    <text x="751" y="1104" text-anchor="middle" fill="#172029" font-size="19" font-weight="650">回到现场</text>
+  </g>
+  <line x1="33" y1="1178" x2="927" y2="1178" class="thin-line"/>
+  <circle cx="74" cy="1224" r="5" fill="#78C7AD"/>
+  <text x="90" y="1231" fill="#737E89" class="small">只在本机保存状态</text>
+  <text x="874" y="1231" text-anchor="end" class="muted small">清空已结束</text>
+</svg>

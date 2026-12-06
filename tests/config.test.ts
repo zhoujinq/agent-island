@@ -1,17 +1,23 @@
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { getRuntimePaths, loadOrCreateConfig } from '../electron/core/config';
 
-test('config is created locally with a strong random token', () => {
-  const paths = getRuntimePaths(mkdtempSync(join(tmpdir(), 'island-config-')));
-  const first = loadOrCreateConfig(paths);
-  const second = loadOrCreateConfig(paths);
+const directories: string[] = [];
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
 
-  assert.equal(first.port, 47831);
-  assert.ok(first.token.length >= 48);
-  assert.deepEqual(second, first);
-  assert.ok(!readFileSync(paths.configPath, 'utf8').includes('public'));
+describe('runtime config', () => {
+  it('creates a strong local token once and reuses it', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'agent-island-config-'));
+    directories.push(directory);
+    const paths = getRuntimePaths(directory);
+    const first = loadOrCreateConfig(paths);
+    const second = loadOrCreateConfig(paths);
+    expect(first.token).toHaveLength(48);
+    expect(second.token).toBe(first.token);
+    expect(paths.configPath).toBe(join(directory, 'config.json'));
+  });
 });

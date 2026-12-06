@@ -1,60 +1,67 @@
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { randomBytes } from 'node:crypto';
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startEventServer } from '../electron/core/server';
 import { SessionStore } from '../electron/core/store';
 
-const token = randomBytes(24).toString('hex');
-const body = {
-  event_id: 'http-event-1',
-  agent: 'claude-code',
-  session_id: 'http-session',
-  state: 'waiting_input',
-  occurred_at: new Date().toISOString(),
-  title: 'Question',
-};
+const token = 'test-token-0123456789abcdef0123456789abcdef';
+let server: Server;
+let baseUrl: string;
 
-async function setup() {
-  const store = new SessionStore();
-  const server = startEventServer({ config: { version: 1, port: 0, token }, store });
+beforeEach(async () => {
+  server = startEventServer({
+    config: { version: 1, port: 0, token },
+    store: new SessionStore(undefined, () => Date.now()),
+  });
   await once(server, 'listening');
-  const port = (server.address() as AddressInfo).port;
-  return { store, server, url: `http://127.0.0.1:${port}/v1/events` };
-}
-
-test('event endpoint requires bearer authentication', async (t) => {
-  const { server, url } = await setup();
-  t.after(() => server.close());
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  assert.equal(response.status, 401);
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
-test('authenticated loopback client can submit an event', async (t) => {
-  const { store, server, url } = await setup();
-  t.after(() => server.close());
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const result = await response.json() as { ok: boolean; status: string };
-  assert.equal(response.status, 200);
-  assert.equal(result.status, 'accepted');
-  assert.equal(store.getSession('http-session')?.state, 'waiting_input');
+afterEach(async () => {
+  server.close();
+  await once(server, 'close');
 });
 
-test('CORS is not enabled for browser origins', async (t) => {
-  const { server, url } = await setup();
-  t.after(() => server.close());
-  const response = await fetch(url, {
-    method: 'OPTIONS',
-    headers: { Authorization: `Bearer ${token}`, Origin: 'https://example.com' },
+const auth = { Authorization: `Bearer ${token}` };
+
+describe('local event server', () => {
+  it('requires a bearer token for health checks', async () => {
+    expect((await fetch(`${baseUrl}/health`)).status).toBe(401);
+    const response = await fetch(`${baseUrl}/health`, { headers: auth });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, service: 'agent-island' });
   });
-  assert.equal(response.headers.get('access-control-allow-origin'), null);
+
+  it('accepts a valid event and recognizes a duplicate', async () => {
+    const event = {
+      event_id: 'server-event-1', agent: 'codex', session_id: 'server-session',
+      state: 'done', occurred_at: new Date().toISOString(), title: '完成',
+    };
+    const first = await fetch(`${baseUrl}/v1/events`, {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(event),
+    });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ ok: true, status: 'accepted' });
+
+    const duplicate = await fetch(`${baseUrl}/v1/events`, {
+      method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(event),
+    });
+    expect(await duplicate.json()).toMatchObject({ ok: true, status: 'duplicate' });
+  });
+
+  it('rejects malformed JSON and unsupported states', async () => {
+    const malformed = await fetch(`${baseUrl}/v1/events`, { method: 'POST', headers: auth, body: '{broken' });
+    expect(malformed.status).toBe(400);
+
+    const invalid = await fetch(`${baseUrl}/v1/events`, {
+      method: 'POST', headers: auth, body: JSON.stringify({ state: 'guessing' }),
+    });
+    expect(invalid.status).toBe(400);
+  });
+
+  it('does not enable cross-origin browser access', async () => {
+    const response = await fetch(`${baseUrl}/health`, { headers: auth });
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+  });
 });

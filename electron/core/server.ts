@@ -1,0 +1,103 @@
+import { createServer } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import type { RuntimeConfig } from './config';
+import type { IngestResult, SessionStore } from './store';
+
+const MAX_BODY_BYTES = 64 * 1024;
+
+function sendJson(response: ServerResponse, status: number, payload: unknown): void {
+  const body = JSON.stringify(payload);
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+  });
+  response.end(body);
+}
+
+function authorized(request: IncomingMessage, token: string): boolean {
+  const header = request.headers.authorization;
+  if (!header?.startsWith('Bearer ')) return false;
+  const supplied = Buffer.from(header.slice(7));
+  const expected = Buffer.from(token);
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+
+function isLoopback(request: IncomingMessage): boolean {
+  const address = request.socket.remoteAddress;
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > MAX_BODY_BYTES) throw new Error('BODY_TOO_LARGE');
+    chunks.push(buffer);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+export function startEventServer(options: {
+  config: RuntimeConfig;
+  store: SessionStore;
+  onEvent?: (result: IngestResult) => void;
+  onError?: (error: Error) => void;
+}): Server {
+  const { config, store, onEvent, onError } = options;
+
+  const server = createServer(async (request, response) => {
+    try {
+      if (!isLoopback(request)) {
+        sendJson(response, 403, { ok: false, error: 'Loopback clients only' });
+        return;
+      }
+      if (!authorized(request, config.token)) {
+        sendJson(response, 401, { ok: false, error: 'Invalid bearer token' });
+        return;
+      }
+
+      const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+      if (pathname === '/health' && request.method === 'GET') {
+        sendJson(response, 200, { ok: true, service: 'agent-island', version: 1 });
+        return;
+      }
+      if (pathname !== '/v1/events') {
+        sendJson(response, 404, { ok: false, error: 'Not found' });
+        return;
+      }
+      if (request.method !== 'POST') {
+        sendJson(response, 405, { ok: false, error: 'Use POST for events' });
+        return;
+      }
+
+      const body = await readJsonBody(request);
+      const result = store.ingest(body);
+      if (!result.ok) {
+        sendJson(response, 400, result);
+        return;
+      }
+      onEvent?.(result);
+      sendJson(response, 200, {
+        ok: true,
+        status: result.status,
+        session_id: result.session?.sessionId,
+        state: result.session?.state,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'BODY_TOO_LARGE') {
+        sendJson(response, 413, { ok: false, error: 'Event body exceeds 64 KiB' });
+        return;
+      }
+      sendJson(response, 400, { ok: false, error: 'Malformed JSON event' });
+    }
+  });
+
+  server.on('clientError', (_error, socket) => socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'));
+  if (onError) server.on('error', onError);
+  server.listen(config.port, '127.0.0.1');
+  return server;
+}

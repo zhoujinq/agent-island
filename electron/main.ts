@@ -1,0 +1,221 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray } from 'electron';
+import type { Server } from 'node:http';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { createDemoEvents } from '../shared/demo';
+import { STATE_LABELS } from '../shared/view';
+import type { IngestResult } from './core/store';
+import { getRuntimePaths, loadOrCreateConfig } from './core/config';
+import { focusSession } from './core/focus';
+import { startEventServer } from './core/server';
+import { SessionStore } from './core/store';
+
+const WINDOW_WIDTH = 500;
+const COLLAPSED_HEIGHT = 82;
+const isDemo = process.env.AGENT_ISLAND_DEMO === '1';
+const customDataDirectory = process.env.AGENT_ISLAND_DATA_DIR
+  ?? (isDemo ? join(tmpdir(), 'agent-island-demo') : undefined);
+
+app.setName('Agent Island');
+app.setAppUserModelId('dev.agentisland.desktop');
+if (customDataDirectory) app.setPath('userData', customDataDirectory);
+else app.setPath('userData', join(app.getPath('appData'), 'agent-island'));
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let eventServer: Server | null = null;
+let store: SessionStore;
+let isQuitting = false;
+
+function assetPath(filename: string): string {
+  return app.isPackaged
+    ? join(process.resourcesPath, filename)
+    : join(process.cwd(), 'build', filename);
+}
+
+function showWindow(): void {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function resizeWindow(requestedHeight: number): void {
+  if (!mainWindow) return;
+  const bounds = mainWindow.getBounds();
+  const display = screen.getDisplayNearestPoint({ x: bounds.x + bounds.width / 2, y: bounds.y });
+  const height = Math.max(COLLAPSED_HEIGHT, Math.min(Math.round(requestedHeight), display.workArea.height - 32));
+  mainWindow.setBounds({
+    x: Math.round(display.workArea.x + (display.workArea.width - WINDOW_WIDTH) / 2),
+    y: display.workArea.y + 16,
+    width: WINDOW_WIDTH,
+    height,
+  });
+}
+
+function notifyForEvent(result: IngestResult): void {
+  if (!result.ok || result.status !== 'accepted' || !result.changed || !result.session) return;
+  const session = result.session;
+  if (!['waiting_approval', 'waiting_input', 'error', 'done'].includes(session.state)) return;
+  if (store.snapshot().muted || !Notification.isSupported()) return;
+
+  const notification = new Notification({
+    title: `${session.agent} · ${STATE_LABELS[session.state]}`,
+    body: session.summary ?? session.title,
+    icon: assetPath('icon.png'),
+    silent: false,
+  });
+  notification.on('click', () => {
+    showWindow();
+    void focusSession(session);
+  });
+  notification.show();
+}
+
+function registerIpc(): void {
+  ipcMain.handle('island:get-snapshot', () => store.snapshot());
+  ipcMain.handle('island:resize', (_event, height: unknown) => {
+    if (typeof height === 'number' && Number.isFinite(height)) resizeWindow(height);
+  });
+  ipcMain.handle('island:focus', async (_event, sessionId: unknown) => {
+    if (typeof sessionId !== 'string') return { ok: false, message: '无效的会话' };
+    const session = store.getSession(sessionId);
+    if (!session) return { ok: false, message: '会话已不存在，请让 Agent 重新上报' };
+    return focusSession(session);
+  });
+  ipcMain.handle('island:dismiss', (_event, sessionId: unknown) => {
+    if (typeof sessionId === 'string') store.dismiss(sessionId);
+  });
+  ipcMain.handle('island:clear-finished', () => {
+    store.clearFinished();
+  });
+  ipcMain.handle('island:set-muted', (_event, muted: unknown) => {
+    store.setMuted(muted === true);
+  });
+  ipcMain.handle('island:open-config', () => {
+    shell.showItemInFolder(getRuntimePaths(app.getPath('userData')).configPath);
+  });
+  ipcMain.handle('island:hide', () => mainWindow?.hide());
+}
+
+function createTray(): void {
+  const icon = nativeImage.createFromPath(assetPath('icon.png'));
+  tray = new Tray(icon.resize({ width: 20, height: 20 }));
+  tray.setToolTip('Agent Island — 多 Agent 待处理队列');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '显示 Agent Island', click: showWindow },
+    { label: '打开接入配置目录', click: () => shell.showItemInFolder(getRuntimePaths(app.getPath('userData')).configPath) },
+    { type: 'separator' },
+    { label: '退出', click: () => { isQuitting = true; app.quit(); } },
+  ]));
+  tray.on('click', showWindow);
+}
+
+function createWindow(): void {
+  const display = screen.getPrimaryDisplay();
+  mainWindow = new BrowserWindow({
+    width: WINDOW_WIDTH,
+    height: COLLAPSED_HEIGHT,
+    x: Math.round(display.workArea.x + (display.workArea.width - WINDOW_WIDTH) / 2),
+    y: display.workArea.y + 16,
+    transparent: true,
+    frame: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    show: false,
+    icon: assetPath('icon.png'),
+    webPreferences: {
+      preload: join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      devTools: !app.isPackaged,
+    },
+  });
+
+  mainWindow.setAlwaysOnTop(true, 'screen-saver');
+  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  mainWindow.setMenuBarVisibility(false);
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  mainWindow.once('ready-to-show', showWindow);
+
+  const developmentUrl = process.env.VITE_DEV_SERVER_URL;
+  if (developmentUrl) void mainWindow.loadURL(developmentUrl);
+  else void mainWindow.loadFile(join(__dirname, '..', 'dist', 'index.html'));
+
+  store.subscribe((snapshot) => {
+    if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('island:changed', snapshot);
+  });
+
+  if (process.env.AGENT_ISLAND_SCREENSHOT) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        if (!mainWindow) return;
+        await mainWindow.webContents.executeJavaScript("document.querySelector('[data-testid=island-toggle]')?.click()");
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 700));
+        const image = await mainWindow.webContents.capturePage();
+        const screenshotPath = resolve(process.env.AGENT_ISLAND_SCREENSHOT as string);
+        mkdirSync(dirname(screenshotPath), { recursive: true });
+        writeFileSync(screenshotPath, image.toPNG());
+        isQuitting = true;
+        app.quit();
+      }, 900);
+    });
+  }
+}
+
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', showWindow);
+  app.on('window-all-closed', () => {
+    // The tray keeps the local event service alive.
+  });
+  app.on('activate', showWindow);
+  app.on('before-quit', () => {
+    isQuitting = true;
+    eventServer?.close();
+  });
+
+  void app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    const paths = getRuntimePaths(app.getPath('userData'));
+    const config = loadOrCreateConfig(paths);
+    store = new SessionStore(paths.sessionsPath);
+
+    if (isDemo) {
+      for (const event of createDemoEvents()) store.ingest(event);
+    }
+
+    registerIpc();
+    createTray();
+    createWindow();
+    eventServer = startEventServer({
+      config,
+      store,
+      onEvent: notifyForEvent,
+      onError: (error) => {
+        dialog.showErrorBox('Agent Island 事件服务启动失败', `${error.message}\n\n请检查端口 ${config.port} 是否被占用。`);
+      },
+    });
+  }).catch((error: unknown) => {
+    dialog.showErrorBox('Agent Island 启动失败', error instanceof Error ? error.stack ?? error.message : String(error));
+    app.exit(1);
+  });
+}

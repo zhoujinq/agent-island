@@ -1,15 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="surface" x1="48" y1="32" x2="208" y2="224" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#2A3139"/>
-      <stop offset="1" stop-color="#101419"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="64" fill="url(#surface)" stroke="#46515E" stroke-width="2"/>
-  <g fill="#E4ECF2">
-    <rect x="52" y="70" width="108" height="18" rx="9" opacity=".38"/>
-    <rect x="52" y="116" width="140" height="18" rx="9" opacity=".68"/>
-    <rect x="52" y="162" width="88" height="18" rx="9" opacity=".96"/>
-  </g>
-  <circle cx="184" cy="78" r="19" fill="#FF836E" stroke="#171C22" stroke-width="8"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="62" fill="#15181d"/>
+  <rect x="9" y="9" width="238" height="238" rx="61" fill="none" stroke="#39414a" stroke-width="2"/>
+  <rect x="54" y="66" width="108" height="25" rx="12.5" fill="#8aa8ff" opacity=".55"/>
+  <rect x="54" y="115" width="148" height="25" rx="12.5" fill="#c8d4df" opacity=".82"/>
+  <rect x="54" y="164" width="88" height="25" rx="12.5" fill="#f2f5f7"/>
+  <circle cx="190" cy="71" r="22" fill="#ff836e" stroke="#15181d" stroke-width="8"/>
 </svg>

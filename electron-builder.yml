@@ -1,0 +1,19 @@
+appId: dev.agentisland.desktop
+productName: Agent Island
+asar: true
+npmRebuild: false
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+win:
+  target: portable
+  icon: build/icon.png
+portable:
+  artifactName: Agent-Island-${version}-portable.${ext}

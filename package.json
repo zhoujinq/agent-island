@@ -1,0 +1,54 @@
+{
+  "name": "agent-island",
+  "version": "0.1.0",
+  "description": "A local-first attention island for multiple AI agents.",
+  "author": "zhoujinq",
+  "license": "MIT",
+  "private": true,
+  "main": "dist-electron/main.js",
+  "homepage": "https://github.com/zhoujinq/agent-island",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhoujinq/agent-island.git"
+  },
+  "scripts": {
+    "dev": "npm run generate:assets && npm run build:electron && concurrently -k \"vite --host 127.0.0.1\" \"npm:watch:electron\" \"wait-on tcp:127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
+    "dev:web": "vite --host 127.0.0.1",
+    "generate:assets": "node scripts/generate-icon.mjs",
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --external:electron --outdir=dist-electron --format=cjs --sourcemap",
+    "watch:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --external:electron --outdir=dist-electron --format=cjs --sourcemap --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "npm run generate:assets && npm run typecheck && npm run test && npm run build:electron && vite build",
+    "package": "npm run build && electron-builder --win portable --publish never",
+    "demo": "node scripts/simulate.mjs",
+    "event": "node scripts/island-event.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.2.6",
+    "@fontsource/ibm-plex-mono": "^5.2.6",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.0",
+    "@types/react": "^19.1.12",
+    "@types/react-dom": "^19.1.9",
+    "@vitejs/plugin-react": "^5.0.0",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.0.0",
+    "electron": "^38.2.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.9",
+    "sharp": "^0.34.3",
+    "tsx": "^4.20.5",
+    "typescript": "~5.9.2",
+    "vite": "^7.1.0",
+    "vitest": "^3.2.4",
+    "wait-on": "^9.0.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

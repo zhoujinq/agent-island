@@ -1,0 +1,35 @@
+name: build-and-test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Typecheck, test and build
+        run: npm run build
+
+      - name: Build portable Windows app
+        run: npx electron-builder --win portable --publish never
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-island-windows-portable
+          path: release/Agent-Island-*.exe
+          if-no-files-found: error

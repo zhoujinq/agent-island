@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
+import { summarizeMetrics } from '../../shared/rules';
+import { getSnapshotCounts } from '../../shared/view';
 import type { RuntimeConfig } from './config';
 import type { IngestResult, SessionStore } from './store';
 
@@ -61,10 +63,49 @@ export function startEventServer(options: {
       }
 
       const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-      if (pathname === '/health' && request.method === 'GET') {
-        sendJson(response, 200, { ok: true, service: 'agent-island', version: 1 });
+      if (pathname === '/health') {
+        if (request.method !== 'GET') {
+          sendJson(response, 405, { ok: false, error: 'Use GET for health checks' });
+          return;
+        }
+        sendJson(response, 200, { ok: true, service: 'agent-island', version: 2 });
         return;
       }
+
+      if (pathname === '/v1/sessions') {
+        if (request.method !== 'GET') {
+          sendJson(response, 405, { ok: false, error: 'Use GET for sessions' });
+          return;
+        }
+        const snap = store.snapshot();
+        sendJson(response, 200, {
+          ok: true,
+          attention_mode: snap.attentionMode,
+          muted: snap.muted,
+          counts: getSnapshotCounts(snap),
+          sessions: snap.sessions,
+          updated_at: snap.updatedAt,
+        });
+        return;
+      }
+
+      if (pathname === '/v1/stats') {
+        if (request.method !== 'GET') {
+          sendJson(response, 405, { ok: false, error: 'Use GET for stats' });
+          return;
+        }
+        const snap = store.snapshot();
+        sendJson(response, 200, {
+          ok: true,
+          attention_mode: snap.attentionMode,
+          counts: getSnapshotCounts(snap),
+          metrics: snap.metrics,
+          summary: summarizeMetrics(snap.metrics),
+          updated_at: snap.updatedAt,
+        });
+        return;
+      }
+
       if (pathname !== '/v1/events') {
         sendJson(response, 404, { ok: false, error: 'Not found' });
         return;

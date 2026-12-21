@@ -93,4 +93,44 @@ describe('local event server', () => {
     const response = await fetch(`${baseUrl}/health`, { headers: auth });
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
   });
+
+  it('exposes authenticated read-only /v1/sessions and /v1/stats endpoints', async () => {
+    expect((await fetch(`${baseUrl}/v1/sessions`)).status).toBe(401);
+    expect((await fetch(`${baseUrl}/v1/stats`)).status).toBe(401);
+    expect((await fetch(`${baseUrl}/v1/sessions`, { method: 'POST', headers: auth })).status).toBe(405);
+    expect((await fetch(`${baseUrl}/v1/stats`, { method: 'POST', headers: auth })).status).toBe(405);
+
+    const event = {
+      event_id: 'stats-ev-1',
+      agent: 'claude-code',
+      session_id: 'stats-sess',
+      state: 'waiting_approval',
+      occurred_at: '2026-12-22T06:00:00.000Z',
+      title: '等待发布审批',
+    };
+    await fetch(`${baseUrl}/v1/events`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify(event),
+    });
+
+    const sessionsRes = await fetch(`${baseUrl}/v1/sessions`, { headers: auth });
+    expect(sessionsRes.status).toBe(200);
+    const sessionsBody = await sessionsRes.json();
+    expect(sessionsBody).toMatchObject({
+      ok: true,
+      attention_mode: 'all',
+      counts: { running: 0, attention: 1, done: 0 },
+    });
+    expect(sessionsBody.sessions).toHaveLength(1);
+
+    const statsRes = await fetch(`${baseUrl}/v1/stats`, { headers: auth });
+    expect(statsRes.status).toBe(200);
+    const statsBody = await statsRes.json();
+    expect(statsBody).toMatchObject({
+      ok: true,
+      attention_mode: 'all',
+      metrics: { acceptedEvents: 1, duplicateEvents: 0, staleEvents: 0 },
+    });
+  });
 });

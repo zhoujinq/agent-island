@@ -1,8 +1,10 @@
-import type { AgentIslandApi } from '../electron/preload';
+import type { AgentIslandBridge } from '../electron/preload';
+
+export type AgentIslandApi = AgentIslandBridge;
 
 declare global {
   interface Window {
-    agentIsland?: AgentIslandApi;
+    agentIsland?: AgentIslandBridge;
   }
 }
 

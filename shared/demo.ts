@@ -1,4 +1,5 @@
-import type { AgentEvent, SessionRecord } from './types';
+import type { AgentEvent, IslandSnapshot, SessionRecord } from './types';
+import { createEmptyMetrics } from './types';
 
 export function createDemoEvents(now = Date.now()): AgentEvent[] {
   const ago = (milliseconds: number) => new Date(now - milliseconds).toISOString();
@@ -23,7 +24,7 @@ export function createDemoEvents(now = Date.now()): AgentEvent[] {
       state: 'waiting_input',
       occurredAt: ago(2 * 60_000 + 8_000),
       title: '需要你选择兼容方案',
-      summary: '保留旧事件字段，还是直接升级到 v1？',
+      summary: '保留旧事件字段，还是直接升级到 v2？',
       project: { name: 'website-redesign', path: 'D:\\projects\\website-redesign' },
     },
     {
@@ -43,7 +44,7 @@ export function createDemoEvents(now = Date.now()): AgentEvent[] {
       state: 'running',
       occurredAt: ago(35_000),
       title: '正在整理发布说明',
-      summary: '检查变更并生成 v0.1.0 发布草稿。',
+      summary: '检查变更并生成 v0.2.0 发布草稿。',
       project,
     },
     {
@@ -68,15 +69,45 @@ export function createDemoEvents(now = Date.now()): AgentEvent[] {
   ];
 }
 
-export function createDemoSnapshot(now = Date.now()): { sessions: SessionRecord[]; muted: boolean; updatedAt: number } {
+export function createDemoSnapshot(now = Date.now()): IslandSnapshot {
+  const events = createDemoEvents(now);
+  const sessions: SessionRecord[] = events.map((event) => ({
+    ...event,
+    receivedAt: Date.parse(event.occurredAt) || now,
+    updatedAt: now,
+    dismissed: false,
+    history: [
+      {
+        eventId: `${event.eventId}:init`,
+        state: 'running',
+        title: '会话启动',
+        occurredAt: new Date((Date.parse(event.occurredAt) || now) - 90_000).toISOString(),
+        recordedAt: (Date.parse(event.occurredAt) || now) - 90_000,
+      },
+      {
+        eventId: event.eventId,
+        state: event.state,
+        title: event.title,
+        summary: event.summary,
+        occurredAt: event.occurredAt,
+        recordedAt: now,
+      },
+    ],
+  }));
+
   return {
-    sessions: createDemoEvents(now).map((event) => ({
-      ...event,
-      receivedAt: now,
-      updatedAt: now,
-      dismissed: false,
-    })),
+    sessions,
     muted: false,
+    attentionMode: 'all',
+    metrics: {
+      ...createEmptyMetrics(),
+      acceptedEvents: events.length,
+      resolvedAttentions: 4,
+      totalAttentionWaitMs: 4 * 92_000,
+      maxAttentionWaitMs: 185_000,
+      focusAttempts: 5,
+      focusSuccesses: 5,
+    },
     updatedAt: now,
   };
 }

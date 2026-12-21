@@ -127,3 +127,122 @@ button:focus-visible { outline: 2px solid var(--running); outline-offset: 3px; }
 @keyframes reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 520px) { .island-shell { width: calc(100% - 8px); margin: 4px; max-height: calc(100vh - 8px); } .bar-metrics { gap: 7px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }
+
+
+/* v0.2.0 Focus Rules, Keyboard Triage, Timeline & Demo Simulator */
+.mode-pill {
+  height: 26px;
+  padding: 0 9px;
+  color: var(--paper);
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--raised);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.mode-pill:hover { border-color: rgba(255, 255, 255, 0.25); }
+.mode-pill.mode-critical_only { color: var(--input); border-color: rgba(242, 189, 92, 0.45); }
+.mode-pill.mode-dnd { color: var(--muted); border-color: rgba(124, 133, 143, 0.4); }
+
+.filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px 8px;
+}
+.filter-tabs { display: flex; gap: 3px; }
+.filter-tab {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 560;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.filter-tab:hover { color: var(--paper); background: rgba(255, 255, 255, 0.05); }
+.filter-tab.is-active { color: var(--paper); background: var(--raised); }
+
+.filter-search {
+  width: 148px;
+  height: 26px;
+  padding: 0 8px;
+  color: var(--paper);
+  font: inherit;
+  font-size: 10px;
+  background: var(--raised);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  -webkit-app-region: no-drag;
+}
+.filter-search::placeholder { color: #717c87; }
+.filter-search:focus { outline: 1px solid var(--running); border-color: var(--running); }
+
+.sim-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px 8px;
+}
+.sim-button {
+  padding: 4px 8px;
+  color: #cbd3da;
+  font-size: 9.5px;
+  font-weight: 580;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.sim-button:hover { color: var(--paper); background: rgba(255, 255, 255, 0.09); }
+.sim-button.is-active { color: var(--done); border-color: rgba(120, 199, 173, 0.45); }
+
+.session-row.is-selected {
+  margin: 0 -8px;
+  padding-right: 8px;
+  padding-left: 8px;
+  background: rgba(255, 255, 255, 0.045);
+  border-radius: 10px;
+}
+.running-row.is-selected {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+}
+.snoozed-section .session-row { opacity: 0.72; }
+.snoozed-section .session-row:hover { opacity: 1; }
+
+.pill-badge {
+  padding: 1px 5px;
+  font-size: 9px;
+  font-weight: 600;
+  border-radius: 4px;
+}
+.pin-badge { color: var(--running); background: rgba(138, 168, 255, 0.14); }
+.snooze-badge { color: var(--input); background: rgba(242, 189, 92, 0.14); font-family: 'IBM Plex Mono', monospace; }
+
+.row-mini-actions { display: flex; align-items: center; gap: 8px; }
+.metric-snoozed { color: var(--muted); }
+.queue-footer i.focus { background: var(--input); }
+
+.session-timeline {
+  margin: 8px 0 2px;
+  padding: 7px 9px;
+  list-style: none;
+  background: rgba(255, 255, 255, 0.03);
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0 6px 6px 0;
+}
+.session-timeline li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+.timeline-state { color: #cbd3da; font-weight: 600; white-space: nowrap; }
+.timeline-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline-age { font-family: 'IBM Plex Mono', monospace; color: #717c87; white-space: nowrap; }

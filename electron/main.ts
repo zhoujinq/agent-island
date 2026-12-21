@@ -4,6 +4,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createDemoEvents } from '../shared/demo';
+import { evaluateNotification } from '../shared/rules';
+import { isAttentionMode } from '../shared/types';
 import { STATE_LABELS } from '../shared/view';
 import type { IngestResult } from './core/store';
 import { getRuntimePaths, loadOrCreateConfig } from './core/config';
@@ -27,6 +29,7 @@ let tray: Tray | null = null;
 let eventServer: Server | null = null;
 let store: SessionStore;
 let isQuitting = false;
+const lastNotifiedAtBySession = new Map<string, number>();
 
 function assetPath(filename: string): string {
   return app.isPackaged
@@ -55,11 +58,21 @@ function resizeWindow(requestedHeight: number): void {
 }
 
 function notifyForEvent(result: IngestResult): void {
-  if (!result.ok || result.status !== 'accepted' || !result.changed || !result.session) return;
+  if (!result.ok || !result.session || !Notification.isSupported()) return;
   const session = result.session;
-  if (!['waiting_approval', 'waiting_input', 'error', 'done'].includes(session.state)) return;
-  if (store.snapshot().muted || !Notification.isSupported()) return;
+  const now = Date.now();
+  const decision = evaluateNotification({
+    status: result.status,
+    changed: result.changed,
+    session,
+    previousState: result.previousState,
+    attentionMode: store.snapshot().attentionMode,
+    lastNotifiedAt: lastNotifiedAtBySession.get(session.sessionId),
+    now,
+  });
+  if (!decision.notify) return;
 
+  lastNotifiedAtBySession.set(session.sessionId, now);
   const notification = new Notification({
     title: `${session.agent} · ${STATE_LABELS[session.state]}`,
     body: session.summary ?? session.title,
@@ -68,7 +81,9 @@ function notifyForEvent(result: IngestResult): void {
   });
   notification.on('click', () => {
     showWindow();
-    void focusSession(session);
+    void focusSession(session).then((focusResult) => {
+      store.recordFocusOutcome(focusResult.ok);
+    });
   });
   notification.show();
 }
@@ -82,16 +97,33 @@ function registerIpc(): void {
     if (typeof sessionId !== 'string') return { ok: false, message: '无效的会话' };
     const session = store.getSession(sessionId);
     if (!session) return { ok: false, message: '会话已不存在，请让 Agent 重新上报' };
-    return focusSession(session);
+    const result = await focusSession(session);
+    store.recordFocusOutcome(result.ok);
+    return result;
   });
   ipcMain.handle('island:dismiss', (_event, sessionId: unknown) => {
     if (typeof sessionId === 'string') store.dismiss(sessionId);
+  });
+  ipcMain.handle('island:snooze', (_event, sessionId: unknown, durationMs: unknown) => {
+    if (typeof sessionId !== 'string' || typeof durationMs !== 'number') return false;
+    return store.snooze(sessionId, durationMs);
+  });
+  ipcMain.handle('island:unsnooze', (_event, sessionId: unknown) => {
+    if (typeof sessionId !== 'string') return false;
+    return store.unsnooze(sessionId);
+  });
+  ipcMain.handle('island:toggle-pin', (_event, sessionId: unknown) => {
+    if (typeof sessionId !== 'string') return false;
+    return store.togglePin(sessionId);
   });
   ipcMain.handle('island:clear-finished', () => {
     store.clearFinished();
   });
   ipcMain.handle('island:set-muted', (_event, muted: unknown) => {
     store.setMuted(muted === true);
+  });
+  ipcMain.handle('island:set-attention-mode', (_event, mode: unknown) => {
+    if (isAttentionMode(mode)) store.setAttentionMode(mode);
   });
   ipcMain.handle('island:open-config', () => {
     shell.showItemInFolder(getRuntimePaths(app.getPath('userData')).configPath);
@@ -105,6 +137,11 @@ function createTray(): void {
   tray.setToolTip('Agent Island — 多 Agent 待处理队列');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示 Agent Island', click: showWindow },
+    { type: 'separator' },
+    { label: '提醒模式：全部提醒', click: () => store.setAttentionMode('all') },
+    { label: '提醒模式：仅紧急（专注）', click: () => store.setAttentionMode('critical_only') },
+    { label: '提醒模式：勿扰', click: () => store.setAttentionMode('dnd') },
+    { type: 'separator' },
     { label: '打开接入配置目录', click: () => shell.showItemInFolder(getRuntimePaths(app.getPath('userData')).configPath) },
     { type: 'separator' },
     { label: '退出', click: () => { isQuitting = true; app.quit(); } },
@@ -197,25 +234,23 @@ if (!hasSingleInstanceLock) {
     Menu.setApplicationMenu(null);
     const paths = getRuntimePaths(app.getPath('userData'));
     const config = loadOrCreateConfig(paths);
-    store = new SessionStore(paths.sessionsPath);
+    store = new SessionStore(isDemo ? undefined : paths.sessionsPath);
 
     if (isDemo) {
       for (const event of createDemoEvents()) store.ingest(event);
     }
 
-    registerIpc();
-    createTray();
-    createWindow();
     eventServer = startEventServer({
       config,
       store,
       onEvent: notifyForEvent,
       onError: (error) => {
-        dialog.showErrorBox('Agent Island 事件服务启动失败', `${error.message}\n\n请检查端口 ${config.port} 是否被占用。`);
+        dialog.showErrorBox('Agent Island 无法启动本地事件服务', `端口 ${config.port} 启动失败：${error.message}`);
       },
     });
-  }).catch((error: unknown) => {
-    dialog.showErrorBox('Agent Island 启动失败', error instanceof Error ? error.stack ?? error.message : String(error));
-    app.exit(1);
+
+    registerIpc();
+    createTray();
+    createWindow();
   });
 }

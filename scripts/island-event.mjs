@@ -17,7 +17,7 @@ export function parseArgs(argv = process.argv.slice(2)) {
       continue;
     }
     const key = value.slice(2);
-    if (key === 'no-auto-source' || key === 'health' || key === 'help') {
+    if (key === 'no-auto-source' || key === 'health' || key === 'status' || key === 'stats' || key === 'help') {
       result[key] = true;
     } else {
       result[key] = argv[index + 1];
@@ -104,15 +104,37 @@ export async function checkHealth(options = {}) {
   return response.json();
 }
 
+export async function fetchSessions(options = {}) {
+  const { token, port } = loadRuntimeConfig(options);
+  const response = await fetch(`http://127.0.0.1:${port}/v1/sessions`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error(`读取队列失败：${response.status}`);
+  return response.json();
+}
+
+export async function fetchStats(options = {}) {
+  const { token, port } = loadRuntimeConfig(options);
+  const response = await fetch(`http://127.0.0.1:${port}/v1/stats`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error(`读取统计失败：${response.status}`);
+  return response.json();
+}
+
 function printHelp() {
-  console.log(`Agent Island 事件发送器
+  console.log(`Agent Island 事件发送器与队列查询 CLI
 
 用法：
   node scripts/island-event.mjs --agent claude-code --session my-session --state running --title "正在处理"
   node scripts/island-event.mjs --agent codex --session my-session --state done --title "任务完成"
   node scripts/island-event.mjs --health
+  node scripts/island-event.mjs --status
+  node scripts/island-event.mjs --stats
 
-必需：--agent、--session、--state、--title（--health 除外）
+必需：--agent、--session、--state、--title（--health / --status / --stats 除外）
 状态：waiting_approval、waiting_input、error、done、running、offline
 来源：--pid、--window-title、--deeplink、--project-path；Windows 默认自动寻找父级终端或 IDE
 连接：--config、--port、--token（优先使用本机 config.json，不显示令牌）
@@ -127,6 +149,14 @@ async function main() {
   }
   if (args.health) {
     console.log(JSON.stringify(await checkHealth(args), null, 2));
+    return;
+  }
+  if (args.status) {
+    console.log(JSON.stringify(await fetchSessions(args), null, 2));
+    return;
+  }
+  if (args.stats) {
+    console.log(JSON.stringify(await fetchStats(args), null, 2));
     return;
   }
   if (!args.agent || !args.session || !VALID_STATES.has(args.state) || !args.title) {

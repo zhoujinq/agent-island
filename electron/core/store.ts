@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { sortSessions } from '../../shared/view';
+import { isAgentState } from '../../shared/types';
 import type { AgentState, IslandSnapshot, SessionRecord } from '../../shared/types';
 import { normalizeEvent } from './events';
 
@@ -32,10 +33,20 @@ function isSessionRecord(value: unknown): value is SessionRecord {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Partial<SessionRecord>;
   return typeof candidate.eventId === 'string'
+    && candidate.eventId.length > 0
     && typeof candidate.sessionId === 'string'
+    && candidate.sessionId.length > 0
     && typeof candidate.agent === 'string'
+    && candidate.agent.length > 0
+    && isAgentState(candidate.state)
+    && typeof candidate.title === 'string'
     && typeof candidate.occurredAt === 'string'
-    && typeof candidate.updatedAt === 'number';
+    && Number.isFinite(Date.parse(candidate.occurredAt))
+    && typeof candidate.receivedAt === 'number'
+    && Number.isFinite(candidate.receivedAt)
+    && typeof candidate.updatedAt === 'number'
+    && Number.isFinite(candidate.updatedAt)
+    && typeof candidate.dismissed === 'boolean';
 }
 
 export class SessionStore {
@@ -96,7 +107,7 @@ export class SessionStore {
 
   dismiss(sessionId: string): boolean {
     const session = this.sessions.get(sessionId);
-    if (!session) return false;
+    if (!session || session.dismissed) return false;
     session.dismissed = true;
     session.updatedAt = this.now();
     this.persist();
@@ -146,6 +157,7 @@ export class SessionStore {
   }
 
   private rememberEvent(eventId: string): void {
+    if (this.recentEventSet.has(eventId)) return;
     this.recentEventIds.push(eventId);
     this.recentEventSet.add(eventId);
     if (this.recentEventIds.length > 2000) {

@@ -54,7 +54,8 @@ export function getLongestWait(sessions: SessionRecord[], now = Date.now()): num
 }
 
 export function formatDuration(milliseconds: number): string {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  if (!Number.isFinite(milliseconds) || milliseconds <= 0) return '00:00';
+  const totalSeconds = Math.floor(milliseconds / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;

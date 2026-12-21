@@ -21,8 +21,12 @@ function requiredString(value: unknown, field: string, maxLength: number): strin
 }
 
 function optionalString(value: unknown, field: string, maxLength: number): string | undefined {
-  if (value === undefined || value === null || value === '') return undefined;
-  return requiredString(value, field, maxLength);
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw new Error(`${field} must be a string`);
+  const normalized = value.trim();
+  if (normalized.length === 0) return undefined;
+  if (normalized.length > maxLength) throw new Error(`${field} is too long`);
+  return normalized;
 }
 
 function parseProject(value: unknown): ProjectReference | undefined {

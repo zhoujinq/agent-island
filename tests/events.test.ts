@@ -26,10 +26,21 @@ describe('normalizeEvent', () => {
   });
 
   it.each([
+    [null, 'JSON object'],
+    [[], 'JSON object'],
+    ['text', 'JSON object'],
     [{ ...validEvent, state: 'thinking' }, 'state'],
     [{ ...validEvent, event_id: '' }, 'event_id'],
+    [{ ...validEvent, event_id: '   ' }, 'event_id'],
+    [{ ...validEvent, event_id: 'x'.repeat(161) }, 'event_id'],
+    [{ ...validEvent, title: 'x'.repeat(241) }, 'title'],
+    [{ ...validEvent, summary: 'x'.repeat(4001) }, 'summary'],
+    [{ ...validEvent, summary: 123 }, 'summary'],
     [{ ...validEvent, occurred_at: 'not-a-date' }, 'occurred_at'],
     [{ ...validEvent, source: { process_id: -1 } }, 'process_id'],
+    [{ ...validEvent, source: { process_id: 0 } }, 'process_id'],
+    [{ ...validEvent, source: { process_id: 12.5 } }, 'process_id'],
+    [{ ...validEvent, source: { process_id: '1234' } }, 'process_id'],
   ])('rejects invalid input without guessing', (input, field) => {
     const result = normalizeEvent(input);
     expect(result.ok).toBe(false);
@@ -46,5 +57,32 @@ describe('normalizeEvent', () => {
     });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.event.source?.processId).toBe(42);
+  });
+
+  it('treats whitespace-only optional fields as undefined instead of failing', () => {
+    const result = normalizeEvent({
+      ...validEvent,
+      summary: '   \n\t  ',
+      project: { name: '  ', path: '' },
+      source: { kind: 'unrecognized-kind', window_title: '   ' },
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.event.summary).toBeUndefined();
+      expect(result.event.project).toBeUndefined();
+      expect(result.event.source?.kind).toBe('unknown');
+      expect(result.event.source?.windowTitle).toBeUndefined();
+    }
+  });
+
+  it('normalizes timezone-offset timestamps to canonical UTC ISO strings', () => {
+    const result = normalizeEvent({
+      ...validEvent,
+      occurred_at: '2026-12-06T10:00:00+08:00',
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.event.occurredAt).toBe('2026-12-06T02:00:00.000Z');
+    }
   });
 });

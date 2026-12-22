@@ -246,3 +246,59 @@ button:focus-visible { outline: 2px solid var(--running); outline-offset: 3px; }
 .timeline-state { color: #cbd3da; font-weight: 600; white-space: nowrap; }
 .timeline-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-age { font-family: 'IBM Plex Mono', monospace; color: #717c87; white-space: nowrap; }
+
+/* v0.3.0 adapter inspector */
+.adapter-inspector {
+  margin: 0 16px 8px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  user-select: text;
+}
+.adapter-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.adapter-heading h2 { margin: 0; font-size: 11px; font-weight: 650; }
+.adapter-heading span { color: var(--muted); font-size: 9px; }
+.adapter-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.adapter-input {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: 6px 8px;
+  color: var(--paper);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  line-height: 1.45;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+}
+.adapter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.sim-button.is-primary { color: var(--running); border-color: rgba(138, 168, 255, 0.45); }
+.adapter-copied { color: var(--done); font-size: 9.5px; }
+.adapter-result {
+  margin-top: 6px;
+  padding: 6px 8px;
+  font-size: 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.adapter-result p { margin: 0; }
+.adapter-result-mapped { border-left: 2px solid var(--done); }
+.adapter-result-ignored { border-left: 2px solid var(--input); }
+.adapter-result-rejected { border-left: 2px solid var(--error); }
+.adapter-result pre,
+.adapter-curl pre {
+  max-height: 150px;
+  margin: 6px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: #cbd3da;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9.5px;
+}
+.adapter-result ul { margin: 4px 0 0; padding-left: 16px; }
+.adapter-result code { color: var(--input); }
+.adapter-curl { margin-top: 6px; color: var(--muted); font-size: 9.5px; }
+.adapter-curl summary { cursor: pointer; }

@@ -163,3 +163,34 @@ npm run demo
 - **点击没有回到终端**：提供正确的 `process_id`、`window_title` 或 IDE 深链；否则至少提供 `project.path` 作为降级。
 - **没有看到运行状态**：Codex 当前只上报完成；其他 Agent 需发送 running 事件。
 - **杀毒或 SmartScreen 提示**：当前便携包未购买代码签名证书，可从源码执行 `npm run package` 自行构建。
+
+## v0.3.0 Webhook 预设接入
+
+地址：`POST http://127.0.0.1:47831/v1/adapters/:source`，`source` 取 `claude-code`、`codex`、`openclaw` 或 `generic`。
+认证与请求体上限同 `POST /v1/events`（Bearer 本机令牌，64 KiB）。
+
+请求体可以直接使用对应 Agent 的原始事件 JSON，无需先转换成灵动岛协议：
+
+```bash
+# Claude Code hook 原始 JSON
+curl -sS -X POST "http://127.0.0.1:47831/v1/adapters/claude-code" \
+  -H "Authorization: Bearer <本机令牌>" -H "Content-Type: application/json" \
+  -d '{"hook_event_name":"Stop","session_id":"demo-01"}'
+
+# Codex notify 原始 JSON
+curl -sS -X POST "http://127.0.0.1:47831/v1/adapters/codex" \
+  -H "Authorization: Bearer <本机令牌>" -H "Content-Type: application/json" \
+  -d '{"type":"agent-turn-complete","thread-id":"demo-02","turn-id":"turn-01"}'
+```
+
+## v0.3.0 JSONL 事件流接入
+
+让任何能追加写 JSONL 的 Agent 把事件写进一个文件，每行一个 JSON 对象（灵动岛原生协议，或 `AGENT_ISLAND_JSONL_SOURCE` 指定预设的原始格式）：
+
+```json
+{"event_id":"log-001","agent":"my-agent","session_id":"job-1","state":"running","occurred_at":"2026-12-22T10:00:00+08:00","title":"正在执行"}
+```
+
+启动桌面应用前设置 `AGENT_ISLAND_JSONL=<文件路径>` 即可开始增量监听。文件被截断或轮转时会自动从头读取新文件；坏行会被隔离并计入 `rejectedEvents`，不影响后续行。
+
+查看适配器指标：`GET /v1/adapters` 或 `GET /v1/stats` 的 `adapters` 字段。

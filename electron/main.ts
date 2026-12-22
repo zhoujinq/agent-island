@@ -12,6 +12,9 @@ import { getRuntimePaths, loadOrCreateConfig } from './core/config';
 import { focusSession } from './core/focus';
 import { startEventServer } from './core/server';
 import { SessionStore } from './core/store';
+import { isAdapterSource } from '../shared/adapters';
+import { JsonlWatcherAdapter } from './adapters/jsonl';
+import { AdapterObservability } from './adapters/observability';
 
 const WINDOW_WIDTH = 500;
 const COLLAPSED_HEIGHT = 82;
@@ -29,6 +32,8 @@ let tray: Tray | null = null;
 let eventServer: Server | null = null;
 let store: SessionStore;
 let isQuitting = false;
+let jsonlWatcher: JsonlWatcherAdapter | null = null;
+const adapterObservability = new AdapterObservability();
 const lastNotifiedAtBySession = new Map<string, number>();
 
 function assetPath(filename: string): string {
@@ -228,6 +233,7 @@ if (!hasSingleInstanceLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     eventServer?.close();
+    jsonlWatcher?.stop();
   });
 
   void app.whenReady().then(() => {
@@ -243,11 +249,48 @@ if (!hasSingleInstanceLock) {
     eventServer = startEventServer({
       config,
       store,
+      observability: adapterObservability,
       onEvent: notifyForEvent,
       onError: (error) => {
         dialog.showErrorBox('Agent Island 无法启动本地事件服务', `端口 ${config.port} 启动失败：${error.message}`);
       },
     });
+
+    const jsonlPath = process.env.AGENT_ISLAND_JSONL;
+    if (jsonlPath && !isDemo) {
+      const requestedSource = process.env.AGENT_ISLAND_JSONL_SOURCE ?? 'generic';
+      jsonlWatcher = new JsonlWatcherAdapter({
+        filePath: resolve(jsonlPath),
+        source: isAdapterSource(requestedSource) ? requestedSource : 'generic',
+        observability: adapterObservability,
+        onEvent: (event) => {
+          const result = store.ingest({
+            event_id: event.eventId,
+            agent: event.agent,
+            session_id: event.sessionId,
+            state: event.state,
+            occurred_at: event.occurredAt,
+            title: event.title,
+            summary: event.summary,
+            project: event.project,
+            source: event.source && {
+              kind: event.source.kind,
+              process_id: event.source.processId,
+              window_title: event.source.windowTitle,
+              workspace: event.source.workspace,
+              deeplink: event.source.deeplink,
+            },
+          });
+          if (result.ok) {
+            adapterObservability.increment('adapterAcceptedEvents');
+            notifyForEvent(result);
+          } else {
+            adapterObservability.increment('rejectedEvents');
+          }
+        },
+      });
+      void jsonlWatcher.start();
+    }
 
     registerIpc();
     createTray();

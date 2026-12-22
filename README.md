@@ -6,6 +6,54 @@ Agent Island 是一款本地优先的 Windows 桌面“灵动岛”：聚合 Cla
 
 ![Agent Island 界面示意](docs/assets/preview.svg)
 
+## v0.3.0 新增能力：从模拟器到真实多 Agent 接入
+
+- **JSONL 事件流适配器 `JsonlWatcherAdapter`**：增量读取本地 `.jsonl` 事件文件，只消费新增字节；自动识别文件截断与轮转（inode 变化）并从头重读；跨读取缓存半行、正确拼接被截断的多字节字符；超长行直接丢弃并在下一个换行处重新同步；坏 JSON、非法事件与原型污染键逐行隔离并计数，不会中断监听。通过环境变量启用：
+
+  ```powershell
+  $env:AGENT_ISLAND_JSONL = "D:\agent-logs\events.jsonl"
+  $env:AGENT_ISLAND_JSONL_SOURCE = "generic"   # 可选：claude-code | codex | openclaw | generic（默认）
+  npm run dev
+  ```
+
+- **Webhook 接入 `POST /v1/adapters/:source`**：与原有接口一样只监听 `127.0.0.1` 并要求 Bearer 令牌。内置 4 套映射预设，先归一为标准生命周期态 `session_start` / `tool_running` / `needs_attention` / `completed` / `error` / `session_end`，再映射到灵动岛六态：
+
+  | source | 识别字段 | 映射示例 |
+  |---|---|---|
+  | `claude-code` | `hook_event_name` | PermissionRequest → 等待审批；Notification → 等待回答（含权限语义时为等待审批）；Stop → 已完成；SubagentStop → 运行中；SessionEnd → 离线 |
+  | `codex` | `type` | agent-turn-complete → 已完成；approval 类 → 等待审批；failed/error → 报错 |
+  | `openclaw` | `event` / `type` | session.start、tool.exec、approval.required、waiting、run.completed、run.error、session.end |
+  | `generic` | 原生协议事件，或 `kind` / `event` / `type` | 原生事件严格校验；`needs_attention`、`waiting_approval`、`completed` 等别名 |
+
+  返回码：`200` 已接收（含 `canonical` 与归一后的 `event`）、`202` 未识别的厂商事件已忽略、`400` 结构化诊断、`404` 未知 source、`413` 超过 64 KiB。
+
+  ```bash
+  curl -sS -X POST "http://127.0.0.1:47831/v1/adapters/claude-code" \
+    -H "Authorization: Bearer <本机令牌>" \
+    -H "Content-Type: application/json" \
+    -d '{"hook_event_name":"PermissionRequest","session_id":"demo-01","tool_name":"Bash"}'
+  ```
+
+- **严格协议校验器**：检查字段类型、状态与来源枚举、长度边界、控制字符、严格 ISO-8601 时间戳（必须带时区、日期真实、不早于 2000 年、不超过未来 24 小时），并拒绝任意层级的 `__proto__` / `prototype` / `constructor`。坏事件一次返回全部问题：
+
+  ```json
+  {
+    "ok": false,
+    "source": "generic",
+    "error": "Event failed protocol validation (2 issues)",
+    "issues": [
+      { "path": "state", "code": "enum", "message": "state must be one of ..." },
+      { "path": "occurred_at", "code": "invalid_timestamp", "message": "occurred_at must be an ISO-8601 date-time with timezone" }
+    ]
+  }
+  ```
+
+- **可观测指标**：`GET /v1/adapters` 与 `GET /v1/stats` 新增 `adapters` 字段，包含 `rejectedEvents`、`ignoredEvents`、`adapterAcceptedEvents`、JSONL 行数／坏行／轮转／截断计数，以及通知派发与抑制计数。
+
+- **跨平台桌面通知桥接 `NotificationBridge`**：复用三档提醒模式（全部／仅紧急／勿扰）与 15 秒会话级冷却来决定是否通知；为 macOS（`osascript`）、Linux（`notify-send`）、Windows（PowerShell Toast）生成命令。外部文本只通过 argv 或环境变量传入，绝不拼进脚本；命令始终不经 shell 执行；默认 dry-run，transport 可插拔，测试零副作用。
+
+- **网页「接入适配器与协议检查器」**：在浏览器演示模式（`npm run dev:web`）展开灵动岛即可看到。可切换 4 种 Agent 预设、一键载入样本或粘贴自己的 JSON，查看映射出的标准态、灵动岛状态与全部校验问题，并复制对应的 curl 接入命令。全程本地计算，零外部依赖。
+
 ## v0.2.0 新增能力
 
 - **三档专注提醒模式**：在顶部工具栏或托盘菜单一键切换 **全部提醒** / **仅紧急（专注模式，仅放行审批与报错）** / **勿扰**，并附带 15 秒会话级防抖冷却（高优先级紧急升级可自动突破冷却）。
@@ -111,7 +159,9 @@ npm run event -- --stats    # 查看响应等待时长与跳回成功率（GET /
 ```text
 Claude Code Hooks ─┐
 Codex notify ──────┼→ 适配器 → 本地事件服务 → 状态机 → 桌面岛
-任意 Agent / SDK ──┘                         ├→ Windows 通知
+任意 Agent / SDK ──┤
+本地 JSONL 事件流 ─┤
+Webhook 预设 ──────┘                         ├→ Windows 通知
                                              └→ 来源窗口／IDE／项目目录
 ```
 

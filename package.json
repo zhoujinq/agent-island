@@ -1,6 +1,6 @@
 {
   "name": "agent-island",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A local-first attention island for multiple AI agents.",
   "author": "zhoujinq",
   "license": "MIT",

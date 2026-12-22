@@ -5,6 +5,10 @@ import { summarizeMetrics } from '../../shared/rules';
 import { getSnapshotCounts } from '../../shared/view';
 import type { RuntimeConfig } from './config';
 import type { IngestResult, SessionStore } from './store';
+import { ADAPTER_SOURCES } from '../../shared/adapters';
+import { AdapterObservability } from '../adapters/observability';
+import { parseAdapterPath, WebhookIngressAdapter } from '../adapters/webhook';
+import { safeJsonParse } from '../../shared/protocol';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -31,7 +35,7 @@ function isLoopback(request: IncomingMessage): boolean {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+async function readBodyText(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -40,7 +44,11 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
     if (size > MAX_BODY_BYTES) throw new Error('BODY_TOO_LARGE');
     chunks.push(buffer);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  return JSON.parse(await readBodyText(request));
 }
 
 export function startEventServer(options: {
@@ -48,8 +56,11 @@ export function startEventServer(options: {
   store: SessionStore;
   onEvent?: (result: IngestResult) => void;
   onError?: (error: Error) => void;
+  observability?: AdapterObservability;
 }): Server {
   const { config, store, onEvent, onError } = options;
+  const observability = options.observability ?? new AdapterObservability();
+  const webhookIngress = new WebhookIngressAdapter(store, observability);
 
   const server = createServer(async (request, response) => {
     try {
@@ -101,8 +112,57 @@ export function startEventServer(options: {
           counts: getSnapshotCounts(snap),
           metrics: snap.metrics,
           summary: summarizeMetrics(snap.metrics),
+          adapters: observability.snapshot(),
           updated_at: snap.updatedAt,
         });
+        return;
+      }
+
+      if (pathname === '/v1/adapters') {
+        if (request.method !== 'GET') {
+          sendJson(response, 405, { ok: false, error: 'Use GET to list adapters' });
+          return;
+        }
+        sendJson(response, 200, {
+          ok: true,
+          sources: [...ADAPTER_SOURCES],
+          ingress: 'POST /v1/adapters/:source',
+          adapters: observability.snapshot(),
+        });
+        return;
+      }
+
+      const adapterPath = parseAdapterPath(pathname);
+      if (adapterPath.matched) {
+        if (request.method !== 'POST') {
+          sendJson(response, 405, { ok: false, error: 'Use POST for adapter events' });
+          return;
+        }
+        let payload: unknown;
+        try {
+          const parsed = safeJsonParse(await readBodyText(request));
+          if (!parsed.ok) {
+            observability.increment('rejectedEvents');
+            sendJson(response, 400, {
+              ok: false,
+              source: adapterPath.source,
+              error: parsed.error,
+              issues: [{ path: '$', code: parsed.error === 'Malformed JSON' ? 'type' : 'forbidden_key', message: parsed.error }],
+            });
+            return;
+          }
+          payload = parsed.value;
+        } catch (error) {
+          if (error instanceof Error && error.message === 'BODY_TOO_LARGE') {
+            observability.increment('rejectedEvents');
+            sendJson(response, 413, { ok: false, error: 'Event body exceeds 64 KiB' });
+            return;
+          }
+          throw error;
+        }
+        const result = webhookIngress.handle(adapterPath.source, payload);
+        if (result.ingest?.ok) onEvent?.(result.ingest);
+        sendJson(response, result.status, result.body);
         return;
       }
 

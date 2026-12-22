@@ -24,6 +24,7 @@ import { createEmptyMetrics } from '../shared/types';
 import type { AgentState, AttentionMode, IslandSnapshot, SessionRecord } from '../shared/types';
 import { IslandMark } from './components/IslandMark';
 import { SessionRow } from './components/SessionRow';
+import { AdapterInspector } from './components/AdapterInspector';
 
 const EMPTY_SNAPSHOT: IslandSnapshot = {
   sessions: [],
@@ -590,6 +591,8 @@ export default function App() {
               </button>
             </div>
           )}
+
+          {!desktop && <AdapterInspector />}
 
           <div className="queue-scroll">
             {loadError && <div className="inline-error" role="alert">{loadError}</div>}

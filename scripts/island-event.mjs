@@ -1,12 +1,32 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const VALID_STATES = new Set(['waiting_approval', 'error', 'waiting_input', 'done', 'running', 'offline']);
+const VALID_ADAPTER_SOURCES = new Set(['claude-code', 'codex', 'openclaw', 'generic']);
+const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
+export function safeParseJsonObject(raw) {
+  let forbidden = null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw, (key, value) => {
+      if (FORBIDDEN_KEYS.has(key)) forbidden = key;
+      return value;
+    });
+  } catch {
+    return { ok: false, error: 'Malformed JSON' };
+  }
+  if (forbidden) return { ok: false, error: `Forbidden key: ${forbidden}` };
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Payload must be a JSON object' };
+  }
+  return { ok: true, value: parsed };
+}
 
 export function parseArgs(argv = process.argv.slice(2)) {
   const result = { _: [] };
@@ -92,6 +112,33 @@ export async function sendEvent(event, options = {}) {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? `事件服务返回 ${response.status}`);
   return result;
+}
+
+export async function sendAdapterEvent(source, payload, options = {}) {
+  if (!VALID_ADAPTER_SOURCES.has(source)) {
+    throw new Error(`不支持的适配器来源：${String(source)}`);
+  }
+  const { token, port } = loadRuntimeConfig(options);
+  const response = await fetch(`http://127.0.0.1:${port}/v1/adapters/${encodeURIComponent(source)}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(5000),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? `适配器服务返回 ${response.status}`);
+  return result;
+}
+
+export function appendJsonlEvent(filePath, payload) {
+  const target = resolve(filePath);
+  mkdirSync(dirname(target), { recursive: true });
+  const line = `${JSON.stringify(payload)}\n`;
+  appendFileSync(target, line, { encoding: 'utf8', mode: 0o600 });
+  return { ok: true, filePath: target, bytes: Buffer.byteLength(line) };
 }
 
 export async function checkHealth(options = {}) {

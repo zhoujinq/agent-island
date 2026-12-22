@@ -1,4 +1,4 @@
-/** v0.3.0 adapter observability counters (in-memory, exposed on GET /v1/stats and GET /v1/adapters). */
+/** v0.3.0 / v0.4.0 adapter & notification bridge observability counters (in-memory, exposed on GET /v1/stats and GET /v1/adapters). */
 
 export interface AdapterMetrics {
   adapterAcceptedEvents: number;
@@ -9,7 +9,16 @@ export interface AdapterMetrics {
   jsonlRotations: number;
   jsonlTruncations: number;
   notificationsDispatched: number;
+  notificationsSent: number;
+  notificationsDryRun: number;
   notificationsSuppressed: number;
+}
+
+export interface NotificationBridgeStats {
+  enabled: boolean;
+  sent: number;
+  suppressed: number;
+  dryRun: number;
 }
 
 export function createAdapterMetrics(): AdapterMetrics {
@@ -22,6 +31,8 @@ export function createAdapterMetrics(): AdapterMetrics {
     jsonlRotations: 0,
     jsonlTruncations: 0,
     notificationsDispatched: 0,
+    notificationsSent: 0,
+    notificationsDryRun: 0,
     notificationsSuppressed: 0,
   };
 }
@@ -35,5 +46,14 @@ export class AdapterObservability {
 
   snapshot(): AdapterMetrics {
     return { ...this.metrics };
+  }
+
+  notificationBridgeStats(enabled: boolean): NotificationBridgeStats {
+    return {
+      enabled,
+      sent: this.metrics.notificationsSent,
+      suppressed: this.metrics.notificationsSuppressed,
+      dryRun: this.metrics.notificationsDryRun,
+    };
   }
 }

@@ -57,9 +57,11 @@ export function startEventServer(options: {
   onEvent?: (result: IngestResult) => void;
   onError?: (error: Error) => void;
   observability?: AdapterObservability;
+  notificationBridgeEnabled?: boolean;
 }): Server {
   const { config, store, onEvent, onError } = options;
   const observability = options.observability ?? new AdapterObservability();
+  const notificationBridgeEnabled = options.notificationBridgeEnabled ?? false;
   const webhookIngress = new WebhookIngressAdapter(store, observability);
 
   const server = createServer(async (request, response) => {
@@ -113,6 +115,7 @@ export function startEventServer(options: {
           metrics: snap.metrics,
           summary: summarizeMetrics(snap.metrics),
           adapters: observability.snapshot(),
+          notification_bridge: observability.notificationBridgeStats(notificationBridgeEnabled),
           updated_at: snap.updatedAt,
         });
         return;

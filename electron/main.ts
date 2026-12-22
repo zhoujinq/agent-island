@@ -4,10 +4,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createDemoEvents } from '../shared/demo';
-import { evaluateNotification } from '../shared/rules';
 import { isAttentionMode } from '../shared/types';
-import { STATE_LABELS } from '../shared/view';
 import type { IngestResult } from './core/store';
+import { MainNotificationDispatcher, parseNotificationBridgeEnv } from './core/notifier';
 import { getRuntimePaths, loadOrCreateConfig } from './core/config';
 import { focusSession } from './core/focus';
 import { startEventServer } from './core/server';
@@ -34,7 +33,8 @@ let store: SessionStore;
 let isQuitting = false;
 let jsonlWatcher: JsonlWatcherAdapter | null = null;
 const adapterObservability = new AdapterObservability();
-const lastNotifiedAtBySession = new Map<string, number>();
+const bridgeEnvConfig = parseNotificationBridgeEnv(process.env);
+let notificationDispatcher: MainNotificationDispatcher | null = null;
 
 function assetPath(filename: string): string {
   return app.isPackaged
@@ -63,34 +63,8 @@ function resizeWindow(requestedHeight: number): void {
 }
 
 function notifyForEvent(result: IngestResult): void {
-  if (!result.ok || !result.session || !Notification.isSupported()) return;
-  const session = result.session;
-  const now = Date.now();
-  const decision = evaluateNotification({
-    status: result.status,
-    changed: result.changed,
-    session,
-    previousState: result.previousState,
-    attentionMode: store.snapshot().attentionMode,
-    lastNotifiedAt: lastNotifiedAtBySession.get(session.sessionId),
-    now,
-  });
-  if (!decision.notify) return;
-
-  lastNotifiedAtBySession.set(session.sessionId, now);
-  const notification = new Notification({
-    title: `${session.agent} · ${STATE_LABELS[session.state]}`,
-    body: session.summary ?? session.title,
-    icon: assetPath('icon.png'),
-    silent: false,
-  });
-  notification.on('click', () => {
-    showWindow();
-    void focusSession(session).then((focusResult) => {
-      store.recordFocusOutcome(focusResult.ok);
-    });
-  });
-  notification.show();
+  if (!notificationDispatcher) return;
+  void notificationDispatcher.notify(result);
 }
 
 function registerIpc(): void {
@@ -246,10 +220,36 @@ if (!hasSingleInstanceLock) {
       for (const event of createDemoEvents()) store.ingest(event);
     }
 
+    notificationDispatcher = new MainNotificationDispatcher({
+      getAttentionMode: () => store.snapshot().attentionMode,
+      bridgeEnabled: bridgeEnvConfig.enabled,
+      bridgeDryRun: bridgeEnvConfig.dryRun,
+      observability: adapterObservability,
+      native: {
+        isSupported: () => Notification.isSupported(),
+        show: (session, payload) => {
+          const notification = new Notification({
+            title: payload.title,
+            body: payload.body,
+            icon: assetPath('icon.png'),
+            silent: false,
+          });
+          notification.on('click', () => {
+            showWindow();
+            void focusSession(session).then((focusResult) => {
+              store.recordFocusOutcome(focusResult.ok);
+            });
+          });
+          notification.show();
+        },
+      },
+    });
+
     eventServer = startEventServer({
       config,
       store,
       observability: adapterObservability,
+      notificationBridgeEnabled: bridgeEnvConfig.enabled,
       onEvent: notifyForEvent,
       onError: (error) => {
         dialog.showErrorBox('Agent Island 无法启动本地事件服务', `端口 ${config.port} 启动失败：${error.message}`);

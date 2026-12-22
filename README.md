@@ -6,6 +6,30 @@ Agent Island 是一款本地优先的 Windows 桌面“灵动岛”：聚合 Cla
 
 ![Agent Island 界面示意](docs/assets/preview.svg)
 
+## v0.4.0 新增能力：主进程通知桥接与真实 CLI 闭环
+
+- **主进程 `NotificationBridge` 集成（显式开关）**：Electron 主进程通知派发通过 `MainNotificationDispatcher` 接入跨平台 `NotificationBridge`（默认关闭，不改变原有 Electron 原生通知与无副作用测试）。开启后严格联动三档焦点模式（`all` / `critical_only` / `dnd`）与 15 秒单会话冷却（紧急态升级可穿透冷却），底层使用 `execFile(..., { shell: false })` 防止命令注入，并在 `GET /v1/stats` 的 `notification_bridge` 字段中实时暴露 `enabled` / `sent` / `suppressed` / `dryRun` 计数：
+
+  ```powershell
+  # 开启真实跨平台通知桥接（Windows PowerShell Toast / macOS osascript / Linux notify-send）
+  $env:AGENT_ISLAND_NOTIFY_BRIDGE = "1"
+  # 仅做命令构建与计数演练，不真正弹窗：
+  # $env:AGENT_ISLAND_NOTIFY_BRIDGE = "dry-run"
+  npm run dev
+  ```
+
+- **Claude Code Hook 适配器升级（`scripts/adapters/claude-hook.mjs`）**：零外部依赖、防原型污染（拒绝 `__proto__` / `prototype` / `constructor`）、限流 64 KiB。读取 stdin 原始 Hook JSON 后可直接投递到 `POST /v1/adapters/claude-code`，或通过 `--jsonl <路径>` 追加写入 JSONL 文件交由 `JsonlWatcherAdapter` 增量消费。
+
+- **通用 / 豆包 CLI 生命周期包装器（`scripts/adapters/cli-wrapper.mjs`）**：使用 `spawn(cmd, args, { shell: false })` 安全拉起任意本地 CLI 命令并保留子进程原始退出码；自动在启动时发送 `session_start`（running）、退出码为 0 时发送 `completed`（done）、非 0 或异常时发送 `error`（error），同样支持 HTTP（`POST /v1/adapters/generic`）与 `--jsonl` 双模式：
+
+  ```bash
+  node scripts/adapters/cli-wrapper.mjs \
+    --agent doubao-cli \
+    --session batch-001 \
+    --title "执行批量整理任务" \
+    -- node your-script.mjs --arg value
+  ```
+
 ## v0.3.0 新增能力：从模拟器到真实多 Agent 接入
 
 - **JSONL 事件流适配器 `JsonlWatcherAdapter`**：增量读取本地 `.jsonl` 事件文件，只消费新增字节；自动识别文件截断与轮转（inode 变化）并从头重读；跨读取缓存半行、正确拼接被截断的多字节字符；超长行直接丢弃并在下一个换行处重新同步；坏 JSON、非法事件与原型污染键逐行隔离并计数，不会中断监听。通过环境变量启用：

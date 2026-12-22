@@ -194,3 +194,68 @@ curl -sS -X POST "http://127.0.0.1:47831/v1/adapters/codex" \
 启动桌面应用前设置 `AGENT_ISLAND_JSONL=<文件路径>` 即可开始增量监听。文件被截断或轮转时会自动从头读取新文件；坏行会被隔离并计入 `rejectedEvents`，不影响后续行。
 
 查看适配器指标：`GET /v1/adapters` 或 `GET /v1/stats` 的 `adapters` 字段。
+
+## v0.4.0 主进程通知桥接开关
+
+默认情况下，桌面应用沿用 Electron 原生通知。如需在主进程启用 `NotificationBridge`（跨平台无 shell 命令构建 + `/v1/stats` 桥接计数），启动前设置环境变量：
+
+```powershell
+# 启用真实通知桥接
+$env:AGENT_ISLAND_NOTIFY_BRIDGE = "1"
+npm run dev
+
+# 仅演练模式（构建命令并计入 dryRun，不真正执行系统命令）
+$env:AGENT_ISLAND_NOTIFY_BRIDGE = "dry-run"
+# 或者：
+$env:AGENT_ISLAND_NOTIFY_BRIDGE = "1"
+$env:AGENT_ISLAND_NOTIFY_BRIDGE_DRY_RUN = "1"
+```
+
+桥接通知严格受当前三档焦点模式（`all` / `critical_only` / `dnd`）与 15 秒单会话冷却约束（升级至紧急态时允许立即提醒）。通过 `GET /v1/stats` 可读取 `notification_bridge`：
+
+```json
+{
+  "notification_bridge": {
+    "enabled": true,
+    "sent": 3,
+    "suppressed": 2,
+    "dryRun": 0
+  }
+}
+```
+
+## v0.4.0 真实 CLI 接入脚手架
+
+### 1. Claude Code Hook 适配器（HTTP / JSONL 双模式）
+
+`scripts/adapters/claude-hook.mjs` 零外部依赖，从标准输入读取原始 Hook JSON（上限 64 KiB，拒绝 `__proto__` / `prototype` / `constructor`）：
+
+```bash
+# 默认：直投 POST http://127.0.0.1:<port>/v1/adapters/claude-code
+echo '{"hook_event_name":"PermissionRequest","session_id":"demo-01","tool_name":"Bash"}' | \
+  node scripts/adapters/claude-hook.mjs
+
+# 指定端口/令牌，或改为追加到 JSONL 文件（配合 AGENT_ISLAND_JSONL_SOURCE=claude-code）
+echo '{"hook_event_name":"Stop","session_id":"demo-01"}' | \
+  node scripts/adapters/claude-hook.mjs --jsonl ./claude-events.jsonl
+```
+
+### 2. 通用 / 豆包 CLI 生命周期包装器
+
+`scripts/adapters/cli-wrapper.mjs` 使用 `shell: false` 拉起子进程，不拼接 shell 字符串，保留子进程原始退出码；启动自动上报 `session_start`，退出码 0 上报 `completed`，非 0 / 信号终止 / 启动失败上报 `error`：
+
+```bash
+# HTTP 投递至 POST /v1/adapters/generic
+node scripts/adapters/cli-wrapper.mjs \
+  --agent doubao-cli \
+  --session task-001 \
+  --title "豆包 CLI 任务" \
+  -- <command> [args...]
+
+# JSONL 投递模式（适合离线/异步采集）
+node scripts/adapters/cli-wrapper.mjs \
+  --agent doubao-cli \
+  --session task-001 \
+  --jsonl ./generic-events.jsonl \
+  -- <command> [args...]
+```

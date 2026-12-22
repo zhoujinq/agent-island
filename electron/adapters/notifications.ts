@@ -5,7 +5,7 @@ import { STATE_LABELS } from '../../shared/view';
 import type { AdapterObservability } from './observability';
 
 /**
- * v0.3.0 cross-platform desktop notification bridge.
+ * v0.3.0 / v0.4.0 cross-platform desktop notification bridge.
  *
  * Decides via the existing three-mode attention engine (all / critical_only /
  * dnd, 15s per-session cooldown) whether to notify, then builds a shell-free
@@ -183,9 +183,11 @@ export class NotificationBridge {
 
     if (this.dryRun) {
       this.observability?.increment('notificationsDispatched');
+      this.observability?.increment('notificationsDryRun');
       return { dispatched: true, dryRun: true, reason: 'ok', command };
     }
     if (!this.transport) {
+      this.observability?.increment('notificationsSuppressed');
       return { dispatched: false, dryRun: false, reason: 'no_transport', command };
     }
     try {
@@ -195,6 +197,7 @@ export class NotificationBridge {
       return { dispatched: false, dryRun: false, reason: 'transport_error', command };
     }
     this.observability?.increment('notificationsDispatched');
+    this.observability?.increment('notificationsSent');
     return { dispatched: true, dryRun: false, reason: 'ok', command };
   }
 }

@@ -6,6 +6,22 @@ Agent Island 是一款本地优先的 Windows 桌面“灵动岛”：聚合 Cla
 
 ![Agent Island 界面示意](docs/assets/preview.svg)
 
+## v0.5.0 新增能力：Windows 11 窗口版 5 路只读本地状态观察器
+
+面向 Windows 11 桌面端多 Agent 并行使用场景，无需修改任何原 Agent 配置文件，启动即自动只读观察 5 个桌面窗口 Agent 的任务状态，并在任务做完后优雅弹窗提醒：
+
+- **5 路桌面 Agent 零侵入只读接入（`Win11AgentObserver`）**：
+  - **Codex**：只读 `%USERPROFILE%\.codex\thread_history_1.sqlite` 的 `thread_turns.status`，不修改 `config.toml` 的 `notify`（避免顶掉已有 `codex-computer-use.exe`）。
+  - **WorkBuddy**：只读 `%USERPROFILE%\.workbuddy\workbuddy.db` 的 `sessions.status`。
+  - **Antigravity**：只读 `%USERPROFILE%\.gemini\antigravity\conversation_summaries.db`，严格过滤主会话（`nesting_depth = 0` 且无父会话），监测从运行态跃迁到 `CASCADE_RUN_STATUS_IDLE`。
+  - **豆包工作**：增量尾读 `%LOCALAPPDATA%\DoubaoWork\User Data\sdk_storage\log\saman_frontend_*.log`（自动跟随按天切分的新文件），识别 `["agent-finished"]`（`agent_type=main_agent`、`source=ws`、`status=dispatched`），忽略 `http-api` 历史加载。
+  - **Grok Bot**：只读 `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db` 中 `electron.app.Grok Bot` 的新增通知，仅在内存中分类（审批请求 → `waiting_approval`，普通完成 → `done`），绝不在事件或日志中保留私人聊天正文。
+- **启动基线水位线防刷屏**：首轮轮询只记录历史基线（已有完成记录 / 通知最大 ID / 日志当前 EOF），绝不把启动前的旧任务弹出来刷屏。
+- **优雅完成提示文案**：完成通知统一采用「`<Agent 名> 做完了`」与「`<Agent 名> 有一个任务做完了，得空的话可以去看一下`」。
+- **零原生模块编译依赖**：优先动态使用 Node 内置 `node:sqlite`，不可用时自动降级为只读 Python `sqlite3` 子进程（`file:<path>?mode=ro`），兼容 `npmRebuild: false` 的 Windows 便携包构建。
+- **可观测性与开关**：Windows 上默认自动开启（可通过 `AGENT_ISLAND_WIN11_OBSERVER=0` 关闭，`AGENT_ISLAND_WIN11_POLL_MS` 调整 500–10000ms 轮询间隔），并在 `GET /v1/stats` 的 `win11_observer` 字段暴露各路健康状态与事件计数。
+- **后续路线图**：命令行任务完成通知已记录在 [docs/roadmap.md](docs/roadmap.md)，待窗口版打磨稳定后补齐。
+
 ## v0.4.0 新增能力：主进程通知桥接与真实 CLI 闭环
 
 - **主进程 `NotificationBridge` 集成（显式开关）**：Electron 主进程通知派发通过 `MainNotificationDispatcher` 接入跨平台 `NotificationBridge`（默认关闭，不改变原有 Electron 原生通知与无副作用测试）。开启后严格联动三档焦点模式（`all` / `critical_only` / `dnd`）与 15 秒单会话冷却（紧急态升级可穿透冷却），底层使用 `execFile(..., { shell: false })` 防止命令注入，并在 `GET /v1/stats` 的 `notification_bridge` 字段中实时暴露 `enabled` / `sent` / `suppressed` / `dryRun` 计数：

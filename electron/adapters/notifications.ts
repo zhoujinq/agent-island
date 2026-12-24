@@ -1,7 +1,7 @@
 import { evaluateNotification } from '../../shared/rules';
 import type { NotificationDecisionReason } from '../../shared/rules';
 import type { AgentState, AttentionMode, SessionRecord } from '../../shared/types';
-import { STATE_LABELS } from '../../shared/view';
+import { formatNotificationContent } from '../../shared/view';
 import type { AdapterObservability } from './observability';
 
 /**
@@ -172,10 +172,11 @@ export class NotificationBridge {
       return { dispatched: false, dryRun: this.dryRun, reason: decision.reason };
     }
 
+    const formatted = formatNotificationContent(input.session);
     const command = buildNotificationCommand(
       this.platform,
-      `${input.session.agent} · ${STATE_LABELS[input.session.state]}`,
-      input.session.summary ?? input.session.title,
+      formatted.title,
+      formatted.body,
     );
     this.lastNotifiedAtBySession.set(input.session.sessionId, now);
     this.history.push(command);

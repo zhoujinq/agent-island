@@ -9,6 +9,8 @@ import { ADAPTER_SOURCES } from '../../shared/adapters';
 import { AdapterObservability } from '../adapters/observability';
 import { parseAdapterPath, WebhookIngressAdapter } from '../adapters/webhook';
 import { safeJsonParse } from '../../shared/protocol';
+import { createDisabledWin11ObserverStats } from '../../shared/observers';
+import type { Win11ObserverStats } from '../../shared/observers';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -58,6 +60,7 @@ export function startEventServer(options: {
   onError?: (error: Error) => void;
   observability?: AdapterObservability;
   notificationBridgeEnabled?: boolean;
+  getWin11ObserverStats?: () => Win11ObserverStats;
 }): Server {
   const { config, store, onEvent, onError } = options;
   const observability = options.observability ?? new AdapterObservability();
@@ -116,6 +119,7 @@ export function startEventServer(options: {
           summary: summarizeMetrics(snap.metrics),
           adapters: observability.snapshot(),
           notification_bridge: observability.notificationBridgeStats(notificationBridgeEnabled),
+          win11_observer: options.getWin11ObserverStats ? options.getWin11ObserverStats() : createDisabledWin11ObserverStats(),
           updated_at: snap.updatedAt,
         });
         return;

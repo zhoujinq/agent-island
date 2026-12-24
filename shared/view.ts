@@ -137,6 +137,52 @@ export function formatAgentName(agent: string): string {
     opencode: 'OpenCode',
     'doubao-work': '豆包工作',
     workbuddy: 'WorkBuddy',
+    'grok-bot': 'Grok Bot',
+    antigravity: 'Antigravity',
   };
   return names[agent.toLowerCase()] ?? agent;
+}
+
+const GENERIC_DONE_TITLE_PATTERNS = [
+  /^(已完成|做完了|任务已完成|一轮对话已完成|对话已完成|本轮已完成|运行完成|完成)$/i,
+  /^(done|completed|finished|task completed|turn completed|title)$/i,
+];
+
+function isGenericDoneTitle(title: string, agentName: string): boolean {
+  const trimmed = title.trim();
+  if (!trimmed) return true;
+  if (trimmed.toLowerCase() === agentName.toLowerCase()) return true;
+  if (trimmed.includes(`${agentName} 做完了`) || trimmed.includes('有一个任务做完了')) return true;
+  return GENERIC_DONE_TITLE_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
+function clampShortTitle(title: string, maxChars = 36): string {
+  const singleLine = title.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(singleLine);
+  if (chars.length <= maxChars) return singleLine;
+  return `${chars.slice(0, maxChars - 1).join('')}…`;
+}
+
+export function formatNotificationContent(
+  session: Pick<SessionRecord, 'agent' | 'state' | 'title' | 'summary'>,
+): { title: string; body: string } {
+  const agentName = formatAgentName(session.agent);
+  if (session.state === 'done') {
+    const title = `${agentName} 做完了`;
+    const baseBody = `${agentName} 有一个任务做完了，得空的话可以去看一下`;
+    const rawTitle = typeof session.title === 'string' ? session.title.trim() : '';
+    if (!isGenericDoneTitle(rawTitle, agentName)) {
+      const shortTitle = clampShortTitle(rawTitle);
+      return {
+        title,
+        body: `${agentName} 有一个任务做完了（${shortTitle}），得空的话可以去看一下`,
+      };
+    }
+    return { title, body: baseBody };
+  }
+
+  return {
+    title: `${agentName} · ${STATE_LABELS[session.state]}`,
+    body: session.summary ?? session.title,
+  };
 }

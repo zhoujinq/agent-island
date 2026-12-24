@@ -7,6 +7,33 @@ Agent Island 启动后会生成本机配置。默认位置：
 
 配置文件包含随机令牌。不要把令牌提交到 Git、发到群聊或写入公开日志。
 
+## Windows 11 桌面窗口零配置只读观察器（v0.5.0 默认启用）
+
+在 Windows 11 上运行 Agent Island 便携版时，内置 `Win11AgentObserver` 会自动以只读模式（1.5 秒轮询）监听以下 5 个桌面窗口 Agent，**不需要修改任何原程序的配置**：
+
+| Agent | 标识 | 只读数据源 | 说明 |
+|---|---|---|---|
+| Codex | `codex` | `%USERPROFILE%\.codex\thread_history_1.sqlite` | 读取 `thread_turns.status`，**不要改写 `config.toml` 的 `notify`** |
+| WorkBuddy | `workbuddy` | `%USERPROFILE%\.workbuddy\workbuddy.db` | 读取 `sessions.status`（`active` → `completed` / `error`） |
+| Antigravity | `antigravity` | `%USERPROFILE%\.gemini\antigravity\conversation_summaries.db` | 仅监听主会话（`nesting_depth = 0`）的运行态 → 空闲态跃迁 |
+| 豆包工作 | `doubao-work` | `%LOCALAPPDATA%\DoubaoWork\User Data\sdk_storage\log\saman_frontend_*.log` | 从启动时 EOF 开始增量尾读 `["agent-finished"]`（仅 `source=ws`） |
+| Grok Bot | `grok-bot` | `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db` | 按 `Id` / `ArrivalTime` 水位线只读增量，仅做安全分类，不落盘聊天正文 |
+
+环境变量控制（可选）：
+
+```powershell
+# 关闭 Windows 11 本地观察器（默认在 win32 上开启）
+$env:AGENT_ISLAND_WIN11_OBSERVER = "0"
+# 自定义轮询间隔（毫秒，范围 500-10000，默认 1500）
+$env:AGENT_ISLAND_WIN11_POLL_MS = "2000"
+# 如需指定 Python 只读兜底路径（仅在 node:sqlite 不可用时生效）
+$env:AGENT_ISLAND_PYTHON = "C:\path\to\python.exe"
+```
+
+可通过 `GET /v1/stats` 的 `win11_observer` 字段查看 5 路观察器的可用性、初始化状态、轮询次数和已发事件数。
+
+> 注：命令行（CLI）方式运行的 Agent 自动通知已列入 [roadmap.md](./roadmap.md) 后续版本，下文原有 CLI / Hook 接入方式继续兼容保留。
+
 ## Claude Code Hooks
 
 将下面示例中的 `C:\\path\\to\\agent-island` 换成实际仓库路径，并合并到自己的 Claude Code `settings.json`。不要覆盖已有 Hooks。

@@ -14,6 +14,8 @@ import { SessionStore } from './core/store';
 import { isAdapterSource } from '../shared/adapters';
 import { JsonlWatcherAdapter } from './adapters/jsonl';
 import { AdapterObservability } from './adapters/observability';
+import { createDisabledWin11ObserverStats, parseWin11ObserverEnv } from '../shared/observers';
+import { Win11AgentObserver } from './observers/win11-observer';
 
 const WINDOW_WIDTH = 500;
 const COLLAPSED_HEIGHT = 82;
@@ -32,6 +34,8 @@ let eventServer: Server | null = null;
 let store: SessionStore;
 let isQuitting = false;
 let jsonlWatcher: JsonlWatcherAdapter | null = null;
+let win11Observer: Win11AgentObserver | null = null;
+const win11ObserverEnv = parseWin11ObserverEnv(process.env);
 const adapterObservability = new AdapterObservability();
 const bridgeEnvConfig = parseNotificationBridgeEnv(process.env);
 let notificationDispatcher: MainNotificationDispatcher | null = null;
@@ -208,6 +212,7 @@ if (!hasSingleInstanceLock) {
     isQuitting = true;
     eventServer?.close();
     jsonlWatcher?.stop();
+    win11Observer?.stop();
   });
 
   void app.whenReady().then(() => {
@@ -250,6 +255,7 @@ if (!hasSingleInstanceLock) {
       store,
       observability: adapterObservability,
       notificationBridgeEnabled: bridgeEnvConfig.enabled,
+      getWin11ObserverStats: () => win11Observer?.getStats() ?? createDisabledWin11ObserverStats(win11ObserverEnv.pollIntervalMs),
       onEvent: notifyForEvent,
       onError: (error) => {
         dialog.showErrorBox('Agent Island 无法启动本地事件服务', `端口 ${config.port} 启动失败：${error.message}`);
@@ -290,6 +296,38 @@ if (!hasSingleInstanceLock) {
         },
       });
       void jsonlWatcher.start();
+    }
+
+    if (win11ObserverEnv.enabled && !isDemo) {
+      win11Observer = new Win11AgentObserver({
+        pollIntervalMs: win11ObserverEnv.pollIntervalMs,
+        onEvent: (event) => {
+          const result = store.ingest({
+            event_id: event.eventId,
+            agent: event.agent,
+            session_id: event.sessionId,
+            state: event.state,
+            occurred_at: event.occurredAt,
+            title: event.title,
+            summary: event.summary,
+            project: event.project,
+            source: event.source && {
+              kind: event.source.kind,
+              process_id: event.source.processId,
+              window_title: event.source.windowTitle,
+              workspace: event.source.workspace,
+              deeplink: event.source.deeplink,
+            },
+          });
+          if (result.ok) {
+            adapterObservability.increment('adapterAcceptedEvents');
+            notifyForEvent(result);
+          } else {
+            adapterObservability.increment('rejectedEvents');
+          }
+        },
+      });
+      win11Observer.start();
     }
 
     registerIpc();

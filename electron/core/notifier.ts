@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { evaluateNotification } from '../../shared/rules';
 import type { NotificationDecisionReason } from '../../shared/rules';
 import type { AttentionMode, SessionRecord } from '../../shared/types';
-import { STATE_LABELS } from '../../shared/view';
+import { formatNotificationContent } from '../../shared/view';
 import {
   isNotificationPlatform,
   NotificationBridge,
@@ -190,10 +190,7 @@ export class MainNotificationDispatcher {
     }
 
     this.lastNativeNotifiedAtBySession.set(session.sessionId, now);
-    this.native.show(session, {
-      title: `${session.agent} · ${STATE_LABELS[session.state]}`,
-      body: session.summary ?? session.title,
-    });
+    this.native.show(session, formatNotificationContent(session));
     return { channel: 'native', dispatched: true, dryRun: false, reason: 'ok' };
   }
 }

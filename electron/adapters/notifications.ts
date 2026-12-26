@@ -179,6 +179,14 @@ export class NotificationBridge {
       formatted.body,
     );
     this.lastNotifiedAtBySession.set(input.session.sessionId, now);
+    if (this.lastNotifiedAtBySession.size > 500) {
+      for (const [id, ts] of this.lastNotifiedAtBySession) {
+        if (now - ts >= 60_000 || this.lastNotifiedAtBySession.size > 1000) {
+          this.lastNotifiedAtBySession.delete(id);
+        }
+        if (this.lastNotifiedAtBySession.size <= 500) break;
+      }
+    }
     this.history.push(command);
     if (this.history.length > 50) this.history.shift();
 

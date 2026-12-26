@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { isPlainRecord, safeJsonParse, SOURCE_KINDS } from '../../shared/protocol';
 import { shouldWakeFromSnooze } from '../../shared/rules';
 import { isAttentionState, sortSessions } from '../../shared/view';
 import { createEmptyMetrics, isAgentState, isAttentionMode } from '../../shared/types';
@@ -8,12 +8,17 @@ import type {
   AttentionMetrics,
   AttentionMode,
   IslandSnapshot,
+  ProjectReference,
   SessionRecord,
   SessionTransition,
+  SourceKind,
+  SourceReference,
 } from '../../shared/types';
+import { atomicWriteFileSync } from './config';
 import { normalizeEvent } from './events';
 
 const MAX_HISTORY_PER_SESSION = 20;
+export const MAX_DISMISSED_SESSIONS = 500;
 
 export type IngestResult =
   | {
@@ -42,7 +47,7 @@ interface PersistedStore {
 }
 
 function isTransition(value: unknown): value is SessionTransition {
-  if (!value || typeof value !== 'object') return false;
+  if (!isPlainRecord(value)) return false;
   const candidate = value as Partial<SessionTransition>;
   return typeof candidate.eventId === 'string'
     && candidate.eventId.length > 0
@@ -54,8 +59,41 @@ function isTransition(value: unknown): value is SessionTransition {
     && Number.isFinite(candidate.recordedAt);
 }
 
+function sanitizeOptionalString(value: unknown, maxLength: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > maxLength) return undefined;
+  return trimmed;
+}
+
+function sanitizeProject(value: unknown): ProjectReference | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const name = sanitizeOptionalString(value.name, 160);
+  const path = sanitizeOptionalString(value.path, 1024);
+  return name || path ? { ...(name ? { name } : {}), ...(path ? { path } : {}) } : undefined;
+}
+
+function sanitizeSource(value: unknown): SourceReference | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const kind: SourceKind = typeof value.kind === 'string' && SOURCE_KINDS.includes(value.kind as SourceKind)
+    ? value.kind as SourceKind
+    : 'unknown';
+  const rawPid = value.processId;
+  const processId = typeof rawPid === 'number' && Number.isInteger(rawPid) && rawPid > 0 ? rawPid : undefined;
+  const windowTitle = sanitizeOptionalString(value.windowTitle, 512);
+  const workspace = sanitizeOptionalString(value.workspace, 1024);
+  const deeplink = sanitizeOptionalString(value.deeplink, 2048);
+  return {
+    kind,
+    ...(processId !== undefined ? { processId } : {}),
+    ...(windowTitle ? { windowTitle } : {}),
+    ...(workspace ? { workspace } : {}),
+    ...(deeplink ? { deeplink } : {}),
+  };
+}
+
 function isSessionRecord(value: unknown): value is SessionRecord {
-  if (!value || typeof value !== 'object') return false;
+  if (!isPlainRecord(value)) return false;
   const candidate = value as Partial<SessionRecord>;
   return typeof candidate.eventId === 'string'
     && candidate.eventId.length > 0
@@ -160,6 +198,7 @@ export class SessionStore {
     };
 
     this.sessions.set(event.sessionId, session);
+    this.pruneDismissedSessions();
     this.persist();
     const result = {
       ok: true as const,
@@ -186,6 +225,7 @@ export class SessionStore {
     session.dismissed = true;
     session.snoozedUntil = undefined;
     session.updatedAt = timestamp;
+    this.pruneDismissedSessions();
     this.persist();
     this.emit();
     return true;
@@ -241,6 +281,7 @@ export class SessionStore {
       }
     }
     if (cleared > 0) {
+      this.pruneDismissedSessions();
       this.persist();
       this.emit();
     }
@@ -281,6 +322,19 @@ export class SessionStore {
     return () => this.listeners.delete(listener);
   }
 
+  private pruneDismissedSessions(): void {
+    const dismissed: SessionRecord[] = [];
+    for (const session of this.sessions.values()) {
+      if (session.dismissed) dismissed.push(session);
+    }
+    if (dismissed.length <= MAX_DISMISSED_SESSIONS) return;
+    dismissed.sort((a, b) => a.updatedAt - b.updatedAt);
+    const excess = dismissed.length - MAX_DISMISSED_SESSIONS;
+    for (let i = 0; i < excess; i += 1) {
+      this.sessions.delete(dismissed[i].sessionId);
+    }
+  }
+
   private recordAttentionResolved(session: SessionRecord, resolvedAt: number): void {
     const occurredAt = Date.parse(session.occurredAt);
     const waitMs = Number.isFinite(occurredAt) ? Math.max(0, resolvedAt - occurredAt) : 0;
@@ -309,7 +363,9 @@ export class SessionStore {
   private load(): void {
     if (!this.storagePath || !existsSync(this.storagePath)) return;
     try {
-      const parsed = JSON.parse(readFileSync(this.storagePath, 'utf8')) as Partial<PersistedStore>;
+      const parsedResult = safeJsonParse(readFileSync(this.storagePath, 'utf8'));
+      if (!parsedResult.ok || !isPlainRecord(parsedResult.value)) return;
+      const parsed = parsedResult.value as Partial<PersistedStore>;
       if (isAttentionMode(parsed.attentionMode)) {
         this.attentionMode = parsed.attentionMode;
       } else {
@@ -321,21 +377,34 @@ export class SessionStore {
       }
       for (const session of Array.isArray(parsed.sessions) ? parsed.sessions : []) {
         if (isSessionRecord(session)) {
+          const summary = sanitizeOptionalString(session.summary, 4000);
+          const project = sanitizeProject(session.project);
+          const source = sanitizeSource(session.source);
           const sanitized: SessionRecord = {
-            ...session,
+            eventId: session.eventId,
+            agent: session.agent,
+            sessionId: session.sessionId,
+            state: session.state,
+            occurredAt: session.occurredAt,
+            title: session.title,
+            ...(summary ? { summary } : {}),
+            ...(project ? { project } : {}),
+            ...(source ? { source } : {}),
+            receivedAt: session.receivedAt,
+            updatedAt: session.updatedAt,
+            dismissed: session.dismissed,
             ...(typeof session.snoozedUntil === 'number' && Number.isFinite(session.snoozedUntil)
               ? { snoozedUntil: session.snoozedUntil }
-              : { snoozedUntil: undefined }),
+              : {}),
             ...(session.pinned === true ? { pinned: true } : {}),
             ...(Array.isArray(session.history)
               ? { history: session.history.filter(isTransition).slice(-MAX_HISTORY_PER_SESSION) }
               : {}),
           };
-          if (sanitized.snoozedUntil === undefined) delete sanitized.snoozedUntil;
-          if (!sanitized.pinned) delete sanitized.pinned;
           this.sessions.set(sanitized.sessionId, sanitized);
         }
       }
+      this.pruneDismissedSessions();
     } catch {
       // A damaged local cache must not prevent the island from starting.
     }
@@ -351,9 +420,6 @@ export class SessionStore {
       recentEventIds: this.recentEventIds,
       sessions: [...this.sessions.values()],
     };
-    mkdirSync(dirname(this.storagePath), { recursive: true });
-    const temporaryPath = `${this.storagePath}.tmp`;
-    writeFileSync(temporaryPath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
-    renameSync(temporaryPath, this.storagePath);
+    atomicWriteFileSync(this.storagePath, JSON.stringify(payload, null, 2));
   }
 }

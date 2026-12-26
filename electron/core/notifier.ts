@@ -190,6 +190,14 @@ export class MainNotificationDispatcher {
     }
 
     this.lastNativeNotifiedAtBySession.set(session.sessionId, now);
+    if (this.lastNativeNotifiedAtBySession.size > 500) {
+      for (const [id, ts] of this.lastNativeNotifiedAtBySession) {
+        if (now - ts >= 60_000 || this.lastNativeNotifiedAtBySession.size > 1000) {
+          this.lastNativeNotifiedAtBySession.delete(id);
+        }
+        if (this.lastNativeNotifiedAtBySession.size <= 500) break;
+      }
+    }
     this.native.show(session, formatNotificationContent(session));
     return { channel: 'native', dispatched: true, dryRun: false, reason: 'ok' };
   }

@@ -90,6 +90,25 @@ export function parseWin11ObserverEnv(
   return { enabled, pollIntervalMs };
 }
 
+const MAX_TRACKED_KEYS = 2000;
+const MAX_DOUBAO_CONVERSATIONS = 1000;
+
+function pruneMapPreserving<K, V>(map: Map<K, V>, maxEntries: number, activeKeys: ReadonlySet<K>): void {
+  if (map.size <= maxEntries) return;
+  for (const key of map.keys()) {
+    if (map.size <= maxEntries) break;
+    if (!activeKeys.has(key)) map.delete(key);
+  }
+}
+
+function pruneMapOldest<K, V>(map: Map<K, V>, maxEntries: number): void {
+  while (map.size > maxEntries) {
+    const first = map.keys().next().value;
+    if (first === undefined) break;
+    map.delete(first);
+  }
+}
+
 function sanitizeIdPart(raw: string, fallback = 'default'): string {
   const cleaned = raw.trim().replace(/[^a-zA-Z0-9_.:-]/g, '_').slice(0, 80);
   return cleaned.length > 0 ? cleaned : fallback;
@@ -216,6 +235,11 @@ export class CodexTurnTracker {
       }
     }
 
+    if (this.statusByKey.size > MAX_TRACKED_KEYS) {
+      const active = new Set(rows.map((r) => `${r.threadId}:${r.id}`));
+      pruneMapPreserving(this.statusByKey, MAX_TRACKED_KEYS, active);
+    }
+
     return events;
   }
 }
@@ -296,6 +320,11 @@ export class WorkBuddySessionTracker {
           title: '任务执行出错',
         }));
       }
+    }
+
+    if (this.statusById.size > MAX_TRACKED_KEYS) {
+      const active = new Set(rows.map((r) => r.id));
+      pruneMapPreserving(this.statusById, MAX_TRACKED_KEYS, active);
     }
 
     return events;
@@ -382,6 +411,11 @@ export class AntigravityConversationTracker {
       }
     }
 
+    if (this.phaseById.size > MAX_TRACKED_KEYS) {
+      const active = new Set(mainRows.map((r) => r.id));
+      pruneMapPreserving(this.phaseById, MAX_TRACKED_KEYS, active);
+    }
+
     return events;
   }
 }
@@ -451,9 +485,13 @@ export class DoubaoLogTracker {
         continue;
       }
 
+      this.lastEmitAtByConversation.delete(parsed.conversationId);
       this.lastEmitAtByConversation.set(parsed.conversationId, now);
       const nextTurn = (this.turnSeqByConversation.get(parsed.conversationId) ?? 0) + 1;
+      this.turnSeqByConversation.delete(parsed.conversationId);
       this.turnSeqByConversation.set(parsed.conversationId, nextTurn);
+      pruneMapOldest(this.lastEmitAtByConversation, MAX_DOUBAO_CONVERSATIONS);
+      pruneMapOldest(this.turnSeqByConversation, MAX_DOUBAO_CONVERSATIONS);
       this.seq += 1;
 
       events.push(buildObservedEvent({
@@ -589,6 +627,14 @@ export class GrokBotNotificationTracker {
           occurredAt,
           title: '一轮对话已完成',
         }));
+      }
+    }
+
+    if (this.seenIds.size > MAX_TRACKED_KEYS) {
+      const sorted = [...this.seenIds].sort((a, b) => a - b);
+      const excess = sorted.length - MAX_TRACKED_KEYS;
+      for (let i = 0; i < excess; i += 1) {
+        this.seenIds.delete(sorted[i]);
       }
     }
 

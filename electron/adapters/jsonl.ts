@@ -60,6 +60,10 @@ export class JsonlLineBuffer {
       this.droppedOverlong += 1;
       this.pending = Buffer.alloc(0);
       this.skippingOverlong = true;
+    } else if (this.pending.length === 0) {
+      this.pending = Buffer.alloc(0);
+    } else if (this.pending.buffer.byteLength > this.pending.length * 4 && this.pending.buffer.byteLength > 4096) {
+      this.pending = Buffer.from(this.pending);
     }
     return lines;
   }
@@ -97,6 +101,7 @@ export class JsonlWatcherAdapter {
   private timer: NodeJS.Timeout | null = null;
   private watcher: FSWatcher | null = null;
   private polling: Promise<void> | null = null;
+  private rescanRequested = false;
   private started = false;
   private lineCounter = 0;
   private initialized = false;
@@ -111,6 +116,7 @@ export class JsonlWatcherAdapter {
     if (this.started) return;
     this.started = true;
     await this.poll();
+    if (!this.started) return;
     const interval = this.options.pollIntervalMs ?? 1000;
     this.timer = setInterval(() => void this.poll(), interval);
     this.timer.unref?.();
@@ -127,6 +133,7 @@ export class JsonlWatcherAdapter {
 
   stop(): void {
     this.started = false;
+    this.rescanRequested = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.watcher?.close();
@@ -135,8 +142,16 @@ export class JsonlWatcherAdapter {
 
   /** Reads newly appended content once. Serialized so concurrent polls never interleave. */
   poll(): Promise<void> {
-    if (this.polling) return this.polling;
-    this.polling = this.readNew().catch(() => undefined).finally(() => {
+    if (this.polling) {
+      this.rescanRequested = true;
+      return this.polling;
+    }
+    this.polling = (async () => {
+      do {
+        this.rescanRequested = false;
+        await this.readNew().catch(() => undefined);
+      } while (this.rescanRequested);
+    })().finally(() => {
       this.polling = null;
     });
     return this.polling;

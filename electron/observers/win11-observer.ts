@@ -15,6 +15,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentEvent } from '../../shared/types';
+import { JsonlLineBuffer } from '../adapters/jsonl';
 import {
   AntigravityConversationTracker,
   CodexTurnTracker,
@@ -145,7 +146,7 @@ export function discoverPythonCandidates(
 export class ReadOnlySqliteClient implements SqliteQueryClient {
   private readonly nodeSqlite: NodeSqliteModule | null;
   private pythonPath: string | null = null;
-  private pythonChecked = false;
+  private pythonPromise: Promise<string | null> | null = null;
   private readonly pythonCandidates: string[];
 
   constructor(options: { preferPython?: boolean; pythonPath?: string; homeDir?: string } = {}) {
@@ -159,23 +160,25 @@ export class ReadOnlySqliteClient implements SqliteQueryClient {
     return 'none';
   }
 
-  private async resolvePython(): Promise<string | null> {
-    if (this.pythonChecked) return this.pythonPath;
-    this.pythonChecked = true;
-    for (const candidate of this.pythonCandidates) {
-      try {
-        await execFileAsync(candidate, ['-c', 'import sqlite3'], {
-          shell: false,
-          windowsHide: true,
-          timeout: 3000,
-        });
-        this.pythonPath = candidate;
-        return candidate;
-      } catch {
-        // Try next candidate
+  private resolvePython(): Promise<string | null> {
+    if (this.pythonPromise) return this.pythonPromise;
+    this.pythonPromise = (async () => {
+      for (const candidate of this.pythonCandidates) {
+        try {
+          await execFileAsync(candidate, ['-c', 'import sqlite3'], {
+            shell: false,
+            windowsHide: true,
+            timeout: 3000,
+          });
+          this.pythonPath = candidate;
+          return candidate;
+        } catch {
+          // Try next candidate
+        }
       }
-    }
-    return null;
+      return null;
+    })();
+    return this.pythonPromise;
   }
 
   private queryWithNodeSqlite(dbPath: string, sql: string): SqliteRow[] {
@@ -271,11 +274,12 @@ export class ReadOnlySqliteClient implements SqliteQueryClient {
 
 const DOUBAO_LOG_NAME_RE = /^saman_frontend_.*\.log$/i;
 const MAX_DOUBAO_READ_BYTES = 2 * 1024 * 1024;
+const MAX_DOUBAO_LINE_BYTES = 256 * 1024;
 
 export class DoubaoLogFileReader {
   private activeFile: string | null = null;
   private offset = 0;
-  private remainder = '';
+  private readonly lineBuffer = new JsonlLineBuffer(MAX_DOUBAO_LINE_BYTES);
   private initialized = false;
 
   get isInitialized(): boolean {
@@ -314,12 +318,18 @@ export class DoubaoLogFileReader {
       return { available: false, lines: [] };
     }
 
-    const stat = statSync(latestFile);
+    let stat;
+    try {
+      stat = statSync(latestFile);
+    } catch {
+      return { available: false, lines: [] };
+    }
+
     if (!this.initialized) {
       // Baseline watermark: start from current EOF so historical logs are never replayed.
       this.activeFile = latestFile;
       this.offset = stat.size;
-      this.remainder = '';
+      this.lineBuffer.reset();
       this.initialized = true;
       return { available: true, lines: [] };
     }
@@ -328,11 +338,11 @@ export class DoubaoLogFileReader {
       // Daily log rotation detected: follow the new file from offset 0.
       this.activeFile = latestFile;
       this.offset = 0;
-      this.remainder = '';
+      this.lineBuffer.reset();
     } else if (stat.size < this.offset) {
       // File truncated or replaced.
       this.offset = 0;
-      this.remainder = '';
+      this.lineBuffer.reset();
     }
 
     if (stat.size <= this.offset) {
@@ -341,8 +351,13 @@ export class DoubaoLogFileReader {
 
     const bytesToRead = Math.min(stat.size - this.offset, MAX_DOUBAO_READ_BYTES);
     const buffer = Buffer.allocUnsafe(bytesToRead);
-    const fd = openSync(latestFile, 'r');
     let bytesRead = 0;
+    let fd: number;
+    try {
+      fd = openSync(latestFile, 'r');
+    } catch {
+      return { available: false, lines: [] };
+    }
     try {
       bytesRead = readSync(fd, buffer, 0, bytesToRead, this.offset);
     } finally {
@@ -350,12 +365,10 @@ export class DoubaoLogFileReader {
     }
 
     this.offset += bytesRead;
-    const chunk = this.remainder + buffer.subarray(0, bytesRead).toString('utf8');
-    const parts = chunk.split(/\r?\n/);
-    this.remainder = parts.pop() ?? '';
+    const lines = this.lineBuffer.push(buffer.subarray(0, bytesRead)).filter((line) => line.length > 0);
     return {
       available: true,
-      lines: parts.filter((line) => line.length > 0),
+      lines,
     };
   }
 }
@@ -421,6 +434,7 @@ export class Win11AgentObserver {
   private timer: NodeJS.Timeout | null = null;
   private polling = false;
   private running = false;
+  private stopped = false;
   private totalPolls = 0;
   private totalEventsEmitted = 0;
 
@@ -441,6 +455,7 @@ export class Win11AgentObserver {
 
   start(): void {
     if (this.running) return;
+    this.stopped = false;
     this.running = true;
     void this.pollOnce();
     this.timer = setInterval(() => {
@@ -450,6 +465,7 @@ export class Win11AgentObserver {
   }
 
   stop(): void {
+    this.stopped = true;
     this.running = false;
     if (this.timer) {
       clearInterval(this.timer);
@@ -485,12 +501,19 @@ export class Win11AgentObserver {
   }
 
   private emitEvents(agent: ObservedAgent, events: readonly AgentEvent[], now: number): void {
+    if (this.stopped) return;
     const stat = this.sourceStats[agent];
     for (const event of events) {
-      stat.eventsEmitted += 1;
-      stat.lastEventAt = now;
-      this.totalEventsEmitted += 1;
-      this.onEvent(event);
+      if (this.stopped) return;
+      try {
+        this.onEvent(event);
+        stat.eventsEmitted += 1;
+        stat.lastEventAt = now;
+        this.totalEventsEmitted += 1;
+      } catch (error) {
+        stat.errors += 1;
+        stat.lastError = error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160);
+      }
     }
   }
 
@@ -615,9 +638,10 @@ export class Win11AgentObserver {
       cols.has('parent_conversation_id') ? 'parent_conversation_id' : 'NULL AS parent_conversation_id',
       updatedCol ? `${updatedCol} AS updated_at` : 'NULL AS updated_at',
     ];
+    const orderExpr = updatedCol ? `${updatedCol} DESC` : 'rowid DESC';
     const rows = await this.sqlite.query(
       this.paths.antigravityDbPath,
-      `SELECT ${selectCols.join(', ')} FROM conversation_summaries LIMIT 200`,
+      `SELECT ${selectCols.join(', ')} FROM conversation_summaries ORDER BY ${orderExpr} LIMIT 200`,
     );
     if (!rows) return;
 

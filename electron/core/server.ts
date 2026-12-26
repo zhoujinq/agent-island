@@ -13,8 +13,11 @@ import { createDisabledWin11ObserverStats } from '../../shared/observers';
 import type { Win11ObserverStats } from '../../shared/observers';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const REQUEST_TIMEOUT_MS = 10_000;
+const HEADERS_TIMEOUT_MS = 5_000;
 
 function sendJson(response: ServerResponse, status: number, payload: unknown): void {
+  if (response.headersSent || response.writableEnded) return;
   const body = JSON.stringify(payload);
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -47,10 +50,6 @@ async function readBodyText(request: IncomingMessage): Promise<string> {
     chunks.push(buffer);
   }
   return Buffer.concat(chunks).toString('utf8');
-}
-
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
-  return JSON.parse(await readBodyText(request));
 }
 
 export function startEventServer(options: {
@@ -182,8 +181,14 @@ export function startEventServer(options: {
         return;
       }
 
-      const body = await readJsonBody(request);
-      const result = store.ingest(body);
+      const rawBody = await readBodyText(request);
+      const parsed = safeJsonParse(rawBody);
+      if (!parsed.ok) {
+        sendJson(response, 400, { ok: false, error: parsed.error });
+        return;
+      }
+
+      const result = store.ingest(parsed.value);
       if (!result.ok) {
         sendJson(response, 400, result);
         return;
@@ -200,10 +205,12 @@ export function startEventServer(options: {
         sendJson(response, 413, { ok: false, error: 'Event body exceeds 64 KiB' });
         return;
       }
-      sendJson(response, 400, { ok: false, error: 'Malformed JSON event' });
+      sendJson(response, 500, { ok: false, error: 'Internal server error' });
     }
   });
 
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
   server.on('clientError', (_error, socket) => socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'));
   if (onError) server.on('error', onError);
   server.listen(config.port, '127.0.0.1');

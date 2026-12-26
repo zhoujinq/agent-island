@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { shell } from 'electron';
 import type { FocusResult, SessionRecord } from '../../shared/types';
 
 const execFileAsync = promisify(execFile);
 
-const FOCUS_SCRIPT = `
+export const WINDOWS_FOCUS_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System;
@@ -24,7 +25,9 @@ if ($targetPid -gt 0) {
   $process = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
 }
 if (($null -eq $process -or $process.MainWindowHandle -eq 0) -and -not [string]::IsNullOrWhiteSpace($title)) {
-  $process = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like ('*' + $title + '*') } | Select-Object -First 1
+  $process = Get-Process | Where-Object {
+    $_.MainWindowHandle -ne 0 -and -not [string]::IsNullOrEmpty($_.MainWindowTitle) -and $_.MainWindowTitle.IndexOf($title, [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+  } | Select-Object -First 1
   $method = 'window-title'
 }
 if ($null -eq $process -or $process.MainWindowHandle -eq 0) { exit 2 }
@@ -44,10 +47,26 @@ export function isAllowedDeepLink(value: string): boolean {
   }
 }
 
+/**
+ * Ensures a fallback project path is a real local directory before passing it to
+ * shell.openPath(). Rejects UNC network shares (SMB NTLM leak risk) and
+ * regular files/executables (which shell.openPath would launch).
+ */
+export function isSafeLocalDirectory(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes('\0')) return false;
+  if (/^(\\\\|\/\/)/.test(trimmed)) return false;
+  try {
+    return statSync(trimmed).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 async function focusWindows(processId?: number, windowTitle?: string): Promise<FocusResult | null> {
   if (!processId && !windowTitle) return null;
   try {
-    const encodedCommand = Buffer.from(FOCUS_SCRIPT, 'utf16le').toString('base64');
+    const encodedCommand = Buffer.from(WINDOWS_FOCUS_SCRIPT, 'utf16le').toString('base64');
     const { stdout } = await execFileAsync('powershell.exe', [
       '-NoProfile',
       '-NonInteractive',
@@ -69,11 +88,25 @@ async function focusWindows(processId?: number, windowTitle?: string): Promise<F
   }
 }
 
-export async function focusSession(session: SessionRecord): Promise<FocusResult> {
-  const { source, project } = session;
+export interface FocusSessionDeps {
+  platform?: NodeJS.Platform;
+  focusWindows?: (processId?: number, windowTitle?: string) => Promise<FocusResult | null>;
+  openExternal?: (url: string) => Promise<void>;
+  openPath?: (path: string) => Promise<string>;
+}
 
-  if (process.platform === 'win32' && source) {
-    const result = await focusWindows(source.processId, source.windowTitle);
+export async function focusSession(
+  session: SessionRecord,
+  deps: FocusSessionDeps = {},
+): Promise<FocusResult> {
+  const { source, project } = session;
+  const platform = deps.platform ?? process.platform;
+  const runFocusWindows = deps.focusWindows ?? focusWindows;
+  const openExternal = deps.openExternal ?? ((url: string) => shell.openExternal(url));
+  const openPath = deps.openPath ?? ((path: string) => shell.openPath(path));
+
+  if (platform === 'win32' && source) {
+    const result = await runFocusWindows(source.processId, source.windowTitle);
     if (result) return result;
   }
 
@@ -82,7 +115,7 @@ export async function focusSession(session: SessionRecord): Promise<FocusResult>
       return { ok: false, message: '来源链接协议不在允许列表中' };
     }
     try {
-      await shell.openExternal(source.deeplink);
+      await openExternal(source.deeplink);
       return { ok: true, method: 'deeplink', message: '已通过来源链接打开现场' };
     } catch {
       return { ok: false, message: '来源链接打开失败' };
@@ -91,7 +124,10 @@ export async function focusSession(session: SessionRecord): Promise<FocusResult>
 
   const projectPath = source?.workspace ?? project?.path;
   if (projectPath) {
-    const error = await shell.openPath(projectPath);
+    if (!isSafeLocalDirectory(projectPath)) {
+      return { ok: false, message: '项目路径不是有效的本地目录，已拒绝打开' };
+    }
+    const error = await openPath(projectPath);
     if (!error) return { ok: true, method: 'project-path', message: '未定位到原窗口，已打开项目目录' };
     return { ok: false, message: `项目目录打开失败：${error}` };
   }
